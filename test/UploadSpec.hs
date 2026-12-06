@@ -13,7 +13,7 @@ import Data.IORef
 import Fixture
 import qualified Network.HTTP.Client as HTTP
 import qualified Network.HTTP.Client.Internal as HTTP
-import Ollama.Native.Client.Runtime (runInvocation, withClientSettings)
+import Ollama.Native.Client.Runtime (runInvocation, withClientSettings, withClientTransport)
 import Ollama.Native.Client.Upload (chunkSize, copySnapshot, rewindSnapshot, withInput, withSnapshot)
 import qualified Crypto.Hash.SHA256 as SHA256
 import qualified Ollama.Native.Client as Client
@@ -267,7 +267,7 @@ spec = describe "digest-verified uploads" $ do
             waitForClose peer
       withCloseTransports closeSocket server $ \settings cfg -> do
         writeIORef closes 0
-        withClientSettings settings cfg $ \client -> do
+        withClientTransport settings cfg $ \client -> do
           result <- Examples.sendBytes client digest ""
           result `shouldBe` Left
             (Client.ClientError (Client.CleanupFailed Client.ResponseRelease) Client.Release

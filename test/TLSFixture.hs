@@ -3,6 +3,7 @@
 
 module TLSFixture
   ( Certificate, makeCertificate, withTLS, localTLSSettings, localTLSCloseSettings
+  , localTLSShutdownSettings
   ) where
 
 import Control.Exception (catch, try)
@@ -14,7 +15,7 @@ import Network.Socket
 import qualified Network.Socket as Socket
 import qualified Network.TLS as TLS
 import Network.TLS.Extra.Cipher (ciphersuite_default)
-import Ollama.Native.Client.Transport (transportSettings)
+import Ollama.Native.Client.Transport (TransportSettings, transportSettingsWithNotification)
 import System.Exit (ExitCode (ExitSuccess))
 import System.Process (readProcessWithExitCode)
 import Fixture
@@ -57,15 +58,20 @@ withTLS (Certificate credential _) server = withListener $ \socket' -> do
 
 -- Change only the physical socket and CA store. Hostname checks and SNI keep
 -- using the exact logical host requested by the client.
-localTLSSettings :: Certificate -> Bool -> (String -> IO PortNumber) -> HTTP.ManagerSettings
+localTLSSettings :: Certificate -> Bool -> (String -> IO PortNumber) -> TransportSettings
 localTLSSettings certificate trusted = localTLSCloseSettings certificate trusted Socket.close'
 
 localTLSCloseSettings :: Certificate -> Bool -> (Socket -> IO ())
-  -> (String -> IO PortNumber) -> HTTP.ManagerSettings
-localTLSCloseSettings (Certificate _ store) trusted closeSocket portFor =
+  -> (String -> IO PortNumber) -> TransportSettings
+localTLSCloseSettings = localTLSShutdownSettings id
+
+localTLSShutdownSettings :: (IO () -> IO ()) -> Certificate -> Bool -> (Socket -> IO ())
+  -> (String -> IO PortNumber) -> TransportSettings
+localTLSShutdownSettings aroundNotify (Certificate _ store) trusted closeSocket portFor recordClose =
   settings { HTTP.managerTlsConnection = connectLocal <$> HTTP.managerTlsConnection settings }
   where
-    settings = transportSettings (pure (if trusted then store else mempty)) closeSocket
+    settings = transportSettingsWithNotification aroundNotify
+      (pure (if trusted then store else mempty)) closeSocket recordClose
     connectLocal connect' _ host _ = do
       destination <- portFor host
       connect' (Just (tupleToHostAddress (127, 0, 0, 1))) host (fromIntegral destination)

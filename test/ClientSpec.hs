@@ -3,7 +3,7 @@
 module ClientSpec (spec) where
 
 import Assertions (shouldFail)
-import Control.Concurrent (newEmptyMVar, putMVar, takeMVar, yield)
+import Control.Concurrent (newEmptyMVar, putMVar, takeMVar, tryTakeMVar, yield)
 import Control.Concurrent.Async (async, cancel, cancelWith, wait, waitCatch, withAsync)
 import Control.Exception (AsyncException (ThreadKilled), bracket, finally, fromException, toException, try)
 import Control.Monad (forM_, unless)
@@ -14,17 +14,19 @@ import Data.IORef
 import qualified Data.Text as Text
 import Fixture
 import qualified Ollama.Native.Client as Client
-import Ollama.Native.Client.Runtime (oneAttempt, withClientSettings)
+import Ollama.Native.Client.Runtime (oneAttempt, withClientSettings, withClientTransport)
+import Ollama.Native.Client.Transport (transportSettings)
 import Ollama.Native.Contracts (BlobPresence (..), CopyRequest (..), readinessText)
 import Ollama.Native.Operations
 import Ollama.Reply (replyValue)
 import qualified OllamaExamples as Examples
 import qualified Network.HTTP.Client as HTTP
+import qualified Network.Socket as Socket
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 import TLSFixture
-import TransportFixture (withCloseTransports)
+import TransportFixture (withCloseTransports, withTLSShutdown)
 
 spec :: Spec
 spec = do
@@ -170,7 +172,7 @@ spec = do
               _ -> helloFixture) $ \port -> do
           cfg <- checked "custom server" (Examples.customServer "https://ollama.com" (source "private-server" "server"))
           let cloud = Client.setCloudBearer (source "private-cloud" "cloud") cfg
-          withClientSettings (localTLSSettings certificate True (const (pure port))) cloud $ \client -> do
+          withClientTransport (localTLSSettings certificate True (const (pure port))) cloud $ \client -> do
             model <- fixtureModel
             Examples.ask client model `shouldReturn` Right "Hello!"
             _ <- Client.runSingle client prepareMe >>= checked "account response"
@@ -198,7 +200,7 @@ spec = do
                   | host == "ollama.com" = pure cloudPort
                   | otherwise = fail "fixture received an unexpected TLS authority"
             custom <- checked "custom server" (Examples.customServer "https://server.test" (bearer "only-custom"))
-            withClientSettings (localTLSSettings certificate True portFor)
+            withClientTransport (localTLSSettings certificate True portFor)
               (Client.setCloudBearer (bearer "only-cloud") custom) $ \client -> do
                 model <- fixtureModel
                 Examples.ask client model `shouldReturn` Right "Hello!"
@@ -206,19 +208,70 @@ spec = do
                 takeMVar configured `shouldReturn` (Just "server.test", Just "Bearer only-custom")
                 takeMVar cloud `shouldReturn` (Just "ollama.com", Just "Bearer only-cloud")
 
-    it "rejects an untrusted certificate and a mismatched TLS hostname before HTTP" $
+    it "preserves TLS verification failures and records socket release failure before HTTP" $
       withSystemTempDirectory "ollama-tls" $ \directory -> do
         certificate <- makeCertificate directory
         requests <- newIORef (0 :: Int)
+        closes <- newIORef (0 :: Int)
+        let closeSocket socket = do
+              Socket.close' socket
+              modifyIORef' closes (+ 1)
+              ioError (userError "private socket close sentinel")
+            failure = Client.ClientError Client.TransportFailed Client.OpenThroughHeaders
+              Client.Unknown (Just Client.ResponseRelease)
         withTLS certificate (\_ _ -> modifyIORef' requests (+ 1)) $ \port -> do
           let attempt trusted url = do
                 origin <- checked "TLS origin" (Client.mkServerOrigin url)
                 cfg <- checked "TLS config" (Client.setServer origin Nothing Client.AllowServerAccount Client.localConfig)
-                withClientSettings (localTLSSettings certificate trusted (const (pure port))) cfg $ \client ->
-                  Client.runSingle client prepareRootHead >>= shouldFail Client.TransportFailed Client.OpenThroughHeaders Client.Unknown
+                withClientTransport (localTLSCloseSettings certificate trusted closeSocket (const (pure port))) cfg $ \client ->
+                  Client.runSingle client prepareRootHead `shouldReturn` Left failure
           attempt False "https://server.test"
+          readIORef closes `shouldReturn` 1
           attempt True "https://wrong.test"
+          readIORef closes `shouldReturn` 2
           readIORef requests `shouldReturn` 0
+
+    it "records physical release failure when TCP connect fails before TLS or HTTP" $
+      bracket (Socket.socket Socket.AF_INET Socket.Stream Socket.defaultProtocol) Socket.close' $ \socket -> do
+        Socket.bind socket (Socket.SockAddrInet 0 (Socket.tupleToHostAddress (127, 0, 0, 1)))
+        cfg <- Socket.socketPort socket >>= localAt
+        closes <- newIORef (0 :: Int)
+        let closeSocket connecting = do
+              Socket.close' connecting
+              modifyIORef' closes (+ 1)
+              ioError (userError "private socket close sentinel")
+            settings = transportSettings (pure mempty) closeSocket
+        withClientTransport settings cfg $ \client ->
+          Client.runSingle client prepareRootHead `shouldReturn`
+            Left (Client.ClientError Client.TransportFailed Client.OpenThroughHeaders
+              Client.Unknown (Just Client.ResponseRelease))
+        readIORef closes `shouldReturn` 1
+
+    it "propagates cancellation of TLS setup even when physical release fails" $ do
+      handshaking <- newEmptyMVar
+      hold <- newEmptyMVar
+      closes <- newIORef (0 :: Int)
+      let server peer = do
+            _ <- receive peer
+            putMVar handshaking ()
+            takeMVar hold
+          closeSocket socket = do
+            Socket.close' socket
+            modifyIORef' closes (+ 1)
+            ioError (userError "private socket close sentinel")
+      withHttp server $ \port -> do
+        origin <- checked "loopback TLS origin"
+          (Client.mkServerOrigin ("https://127.0.0.1:" <> Text.pack (show port)))
+        cfg <- checked "loopback TLS config"
+          (Client.setServer origin Nothing Client.DenyServerAccount Client.localConfig)
+        withClientTransport (transportSettings (pure mempty) closeSocket) cfg $ \client ->
+          withAsync (Client.runSingle client prepareRootHead) $ \call -> do
+            takeMVar handshaking
+            cancelWith call ThreadKilled
+            result <- waitCatch call
+            either (\err -> fromException err `shouldBe` Just ThreadKilled)
+              (const (expectationFailure "cancellation returned a value")) result
+        readIORef closes `shouldReturn` 1
 
     it "ignores ambient proxies and leaves no transport retry enabled" $ do
       proxyCalls <- newIORef (0 :: Int)
@@ -229,6 +282,69 @@ spec = do
       readIORef proxyCalls `shouldReturn` 0
       HTTP.managerRetryableException (oneAttempt HTTP.defaultManagerSettings)
         (toException (userError "synthetic reusable-connection failure")) `shouldBe` False
+
+  describe "TLS shutdown" $ do
+    it "records close failure when the overall deadline interrupts notification after HEAD" $ do
+      let accepted = Client.ClientError (Client.TimedOut Client.OverallDeadline) Client.Release
+            (Client.KnownSuccess 200) (Just Client.ResponseRelease)
+          rejected = Client.ClientError (Client.UnexpectedStatus 503) Client.OpenThroughHeaders
+            (Client.ReceivedStatus 503) (Just Client.ResponseRelease)
+      forM_ [(200, accepted), (503, rejected)] $ \(code, expected) -> do
+        notifying <- newEmptyMVar
+        hold <- newEmptyMVar
+        closes <- newIORef (0 :: Int)
+        let blockNotification _ = putMVar notifying () >> takeMVar hold
+            closeSocket close = do
+              _ <- close
+              modifyIORef' closes (+ 1)
+              ioError (userError "private socket close sentinel")
+            server peer = readRequest peer >> sendResponse peer code "" >> waitForClose peer
+        withTLSShutdown blockNotification closeSocket server $ \settings cfg -> do
+          limited <- checked "shutdown deadline" $
+            Client.setLimits Client.defaultLimits { Client.overallTimeoutMicros = 500000 } cfg
+          withClientTransport settings limited $ \client ->
+            Client.runSingle client prepareRootHead `shouldReturn` Left expected
+          tryTakeMVar notifying `shouldReturn` Just ()
+          readIORef closes `shouldReturn` 1
+
+    it "propagates caller cancellation during notification even when socket close fails" $ do
+      notifying <- newEmptyMVar
+      hold <- newEmptyMVar
+      closes <- newIORef (0 :: Int)
+      let blockNotification _ = putMVar notifying () >> takeMVar hold
+          closeSocket close = do
+            _ <- close
+            modifyIORef' closes (+ 1)
+            ioError (userError "private socket close sentinel")
+          server peer = readRequest peer >> sendResponse peer 200 "" >> waitForClose peer
+      withTLSShutdown blockNotification closeSocket server $ \settings cfg -> do
+        withClientTransport settings cfg $ \client ->
+          withAsync (Client.runSingle client prepareRootHead) $ \call -> do
+            takeMVar notifying
+            cancelWith call ThreadKilled
+            result <- waitCatch call
+            either (\err -> fromException err `shouldBe` Just ThreadKilled)
+              (const (expectationFailure "cancellation returned a value")) result
+        readIORef closes `shouldReturn` 1
+
+    it "bounds a blocked notification while unwinding caller cancellation" $ do
+      requested <- newEmptyMVar
+      notifying <- newEmptyMVar
+      hold <- newEmptyMVar
+      closes <- newIORef (0 :: Int)
+      let blockNotification _ = putMVar notifying () >> takeMVar hold
+          closeSocket close = close >> modifyIORef' closes (+ 1)
+          server peer = readRequest peer >> putMVar requested () >> waitForClose peer
+      withTLSShutdown blockNotification closeSocket server $ \settings cfg -> do
+        withClientTransport settings cfg $ \client ->
+          withAsync (Client.runSingle client prepareRootHead) $ \call -> do
+            takeMVar requested
+            cancelWith call ThreadKilled
+            result <- waitCatch call
+            either (\err -> fromException err `shouldBe` Just ThreadKilled)
+              (const (expectationFailure "cancellation returned a value")) result
+        tryTakeMVar notifying `shouldReturn` Just ()
+        readIORef closes `shouldReturn` 1
 
   describe "single status and read rules" $ do
     it "runs the Chat recipe from the guide and preserves its typed answer" $
@@ -260,7 +376,7 @@ spec = do
               putMVar closed ()
         withCloseTransports closeSocket server $ \settings cfg -> do
           writeIORef closeCount 0
-          withClientSettings settings cfg $ \client ->
+          withClientTransport settings cfg $ \client ->
             withAsync (Client.runSingle client prepareRootHead) $ \call -> do
               takeMVar closing
               cancelWith call ThreadKilled
@@ -281,7 +397,7 @@ spec = do
               sendHeaders peer code [("Connection", "close"), ("Content-Length", "0")]
               waitForClose peer
         withCloseTransports closeSocket server $ \settings cfg ->
-          withClientSettings settings cfg $ \client ->
+          withClientTransport settings cfg $ \client ->
             Client.runSingle client prepareRootHead `shouldReturn` Left expected
     it "uses the optional-body rule while rejecting whitespace as an empty body" $ do
       model <- fixtureModel

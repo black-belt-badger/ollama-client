@@ -8,7 +8,7 @@ import qualified Data.ByteString.Char8 as BS8
 import Data.IORef
 import Data.List (nub)
 import qualified Ollama.Native.Client as Client
-import Ollama.Native.Client.Runtime (withClientSettings)
+import Ollama.Native.Client.Runtime (withClientTransport)
 import Ollama.Native.Contracts (Destination (..), RequestIdentity (..))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
@@ -39,7 +39,7 @@ spec = describe "prepared operation wire inventory" $ do
         origin <- checked "inventory origin" (Client.mkServerOrigin "https://server.test")
         cfg <- checked "inventory server" $ Client.setServer origin
           (Just (source serverKeys "fixture-server")) Client.AllowServerAccount Client.localConfig
-        withClientSettings (localTLSSettings certificate True (const (pure port)))
+        withClientTransport (localTLSSettings certificate True (const (pure port)))
           (Client.setCloudBearer (source cloudKeys "fixture-cloud") cfg) (exercise scenario)
       let (host, configured) = case scenarioDestination scenario of
             ConfiguredServer -> ("server.test", True)
