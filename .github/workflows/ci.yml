@@ -30,4 +30,4 @@ jobs:
         with:
           path: ~/.stack/snapshots
           key: stack-snapshots-v1-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-stack-3.11.1-${{ hashFiles('stack.yaml', 'stack.yaml.lock') }}
-      - run: bash ci/verify.sh
+      - run: runghc ci/Verify.hs
