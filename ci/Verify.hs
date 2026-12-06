@@ -2,13 +2,14 @@ module Main (main) where
 
 import Control.Monad (forM_, unless)
 import Data.Char (isSpace)
-import Data.List (isPrefixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.Set as Set
 import System.Directory
 import System.Environment (getArgs, getEnv, lookupEnv)
+import System.Exit (ExitCode(..))
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Temp (mkdtemp)
-import System.Process (callProcess, readProcess)
+import System.Process (callProcess, readProcess, readProcessWithExitCode)
 
 main :: IO ()
 main = do
@@ -128,21 +129,34 @@ verifyArchive root archiveDir snapshotDB warnings = do
     setup ["copy"]
     setup ["register", "--gen-pkg-config=" ++ conf]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
-  modules <- words <$> readProcess "ghc-pkg"
-    (packageDBs databases ++ ["field", package, "exposed-modules", "--simple-output"]) ""
+  let registeredModules field = words <$> readProcess "ghc-pkg"
+        (packageDBs databases ++ ["field", package, field, "--simple-output"]) ""
+  modules <- registeredModules "exposed-modules"
   unless (modules == ["Ollama.Native.Client"]) (fail ("unexpected archive exports " ++ show modules))
+  hidden <- registeredModules "hidden-modules"
 
   createDirectory consumer
   copyTree (source </> "examples") (consumer </> "examples")
   copyFile (source </> "ci/consumer/Main.hs") (consumer </> "Main.hs")
   copyFile (source </> "test/Fixture.hs") (consumer </> "Fixture.hs")
+  let ghcPackages packages =
+        ["-package-env", "-", "-clear-package-db", "-global-package-db", "-hide-all-packages", "-i"]
+        ++ concatMap (\db -> ["-package-db", db]) databases
+        ++ concatMap (\pkg -> ["-package", pkg]) packages
   withCurrentDirectory consumer $ do
-    callProcess "ghc" (warnings ++ ["-threaded", "-package-env", "-", "-clear-package-db", "-global-package-db",
-      "-hide-all-packages"] ++ concatMap (\db -> ["-package-db", db]) databases
-      ++ concatMap (\pkg -> ["-package", pkg])
-        ["base", "ollama-client", "ollama-api", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
-      ++ ["-i", "-i.", "-iexamples", "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
+    callProcess "ghc" (warnings ++ ["-threaded"] ++ ghcPackages
+      ["base", "ollama-client", "ollama-api", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
+      ++ ["-i.", "-iexamples", "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
     callProcess "./consume" []
+    forM_ hidden $ \modName -> do
+      let probe = modName ++ ".hs"
+      writeFile probe ("module Probe where\nimport " ++ modName ++ " ()\n")
+      (code, out, err) <- readProcessWithExitCode "ghc"
+        (ghcPackages ["base", package] ++ ["-fno-code", probe]) ""
+      writeFile (modName ++ ".log") (out ++ err)
+      unless (code /= ExitSuccess && all (`isInfixOf` err) ["hidden module", modName]) $
+        fail ("Expected an installed hidden-module diagnostic for " ++ modName ++ "\n" ++ out ++ err)
+    putStrLn ("Verified " ++ show (length hidden) ++ " hidden imports for " ++ package)
   putStrLn ("Verified and installed " ++ archive)
 
 copyTree :: FilePath -> FilePath -> IO ()
