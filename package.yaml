@@ -32,11 +32,11 @@ dependencies:
   - http-types >= 0.12 && < 0.13
   - network >= 3.2 && < 3.3
   - network-uri >= 2.6 && < 2.7
-  - crypton-x509-store >= 1.6 && < 1.7
-  - crypton-x509-system >= 1.6 && < 1.7
+  - crypton-x509-store >= 1.6 && < 1.12
+  - crypton-x509-system >= 1.6 && < 1.12
   - stm >= 2.5 && < 2.6
   - text >= 2.1 && < 2.2
-  - tls >= 2.1.8 && < 2.2
+  - tls >= 2.1.8 && < 2.7
   - unix >= 2.7 && < 2.9
 ghc-options: [-Wall, -Wcompat]
 library:

@@ -14,8 +14,16 @@ use a `cabal.project` such as:
 
 ```cabal
 packages: . ollama-api-0.1.2.0.tar.gz ollama-client-0.1.0.0.tar.gz
-constraints: text-iso8601 >= 0.1.1.2
+constraints:
+  text-iso8601 >= 0.1.1.2,
+  crypton-x509 >= 1.9.1,
+  crypton-x509-validation >= 1.9.1
 ```
+
+Use the two X.509 constraints in Cabal projects that use the client over
+HTTPS, including projects that resolve the packages from Hackage. They
+require the certificate libraries that enforce X.509 Name Constraints.
+[HSEC-2026-0008](https://haskell.github.io/security-advisories/advisory/HSEC-2026-0008.html)
 
 ## Ask a local model
 

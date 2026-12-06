@@ -6,6 +6,9 @@ These entries describe development before the first Hackage publication.
 
 - Recorded maintainer contact, shipped release documentation and bounded
   the paired API dependency and test tools.
+- Extended the TLS and certificate-store bounds to admit the X.509 name
+  constraints fixes. Documented the minimum fixed versions for Cabal
+  consumers.
 
 ## 0.1.0.0
 
