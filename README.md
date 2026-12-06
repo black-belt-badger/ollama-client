@@ -85,7 +85,7 @@ EXPECTED_SHA="$(git rev-parse HEAD)" runghc ci/Verify.hs 9.4.8
 ```
 Run `runghc ci/Verify.hs --archive-fixtures` for the archive regression cases alone. The client maintains a local copy of `ci/SourceArchive.hs` and its fixtures so its verifier runs independently of the API checkout. Keep those files in sync with the Ollama API and SEC EDGAR copies.
 
-Edit `package.yaml` for package changes, then run `hpack --force` and include `ollama-client.cabal` with the change. The Stack plans and lockfiles pin the public API source at [5e151d2](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e). The test matrix covers Linux with GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.10.3 and 9.12.4. Other platforms have no release evidence in this repository.
+Edit `package.yaml` for package changes, then run `hpack --force` and include `ollama-client.cabal` with the change. The Stack plans and lockfiles pin the same Ollama API revision for all six compilers. If API integration changes its SHA, update all six plans, regenerate their lockfiles, and rerun verification. The test matrix covers Linux with GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.10.3 and 9.12.4. Other platforms have no release evidence in this repository.
 
 [Client design and operation inventory](docs/design.md) ·
 [Development changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
