@@ -129,7 +129,7 @@ verifyArchive root archiveDir snapshotDB snapshotBin warnings = do
             "--package-db=clear", "--package-db=global"]
       ++ map ("--package-db=" ++) databases)
     setup ["build"]
-    setup ["test", "client-spec", "--show-details=always", "--test-option=--seed=9124"]
+    setup ["test", "--show-details=always", "--test-option=--seed=9124"]
     setup ["copy"]
     setup ["register", "--gen-pkg-config=" ++ conf]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
