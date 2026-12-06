@@ -47,19 +47,20 @@ Match on `failure`, `failurePhase` and `remoteOutcome` for redacted errors. `Unk
 
 ## Build and test
 
-Use Stack 3.11.1, Cabal 3.16.1.0, Hpack 0.39.6 on your executable path, and GHC 9.10.3 for the default plan. You also need Git, tar and the native tools required by your GHC bindist. The fixture suite uses `openssl` to generate a short-lived test certificate and listens only on loopback. Run this from the repository root.
+Use Stack 3.11.1, Cabal 3.16.1.0, Hpack 0.39.6 on your executable path, and GHC 9.10.3 for the default plan. You also need Git, GNU gzip, system zlib development headers and the native tools required by your GHC bindist. The fixture suite uses `openssl` to generate a short-lived test certificate and listens only on loopback. Run this from the repository root.
 
 ```sh
 runghc ci/Verify.hs
 ```
 
-The verifier checks Hpack regeneration before invoking Stack. It runs the seeded offline suite in the checkout, then builds, tests, and generates Haddock from independent Stack and Cabal source archives. It installs each archive with tests disabled in a separate build directory and package database, then compiles and runs the packaged examples against that installed Client and the pinned API. It prints the directory holding the archives, Haddocks, installed databases and consumer binaries.
+The verifier checks Hpack regeneration before invoking Stack. It runs the seeded offline suite in the checkout, then builds, tests, and generates Haddock from independent Stack and Cabal source archives. It installs each archive with tests disabled in a separate build directory and package database, then compiles and runs the packaged examples against that installed Client and the pinned API. Before staging, both archives must pass gzip-only decoding through end of input and match the exact Cabal source inventory and checkout file bytes. It prints the directory holding the archives, Haddocks, installed databases and consumer binaries.
 
 CI uses Ubuntu 24.04 and checks both the exact PR head and GitHub's proposed merge commit on all six plans. Push jobs check the triggering commit. To reproduce a job, check out its SHA, put the matching GHC and Haddock first on `PATH` and run the same verifier with that version. For example:
 
 ```sh
 EXPECTED_SHA="$(git rev-parse HEAD)" runghc ci/Verify.hs 9.4.8
 ```
+Run `runghc ci/Verify.hs --archive-fixtures` for the archive regression cases alone. The client maintains a local copy of `ci/SourceArchive.hs` and its fixtures so its verifier runs independently of the API checkout. Keep those files in sync with the Ollama API and SEC EDGAR copies.
 
 Edit `package.yaml` for package changes, then run `hpack --force` and include `ollama-client.cabal` with the change. The Stack plans and lockfiles pin the public API source at [5e151d2](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e). The test matrix covers Linux with GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.10.3 and 9.12.4. Other platforms have no release evidence in this repository.
 

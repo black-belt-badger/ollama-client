@@ -7,7 +7,7 @@ import qualified Data.Set as Set
 import System.Directory
 import System.Environment (getArgs, getEnv, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode(..))
-import System.FilePath ((</>), takeDirectory)
+import System.FilePath ((</>), normalise, takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import System.Process (callProcess, readProcess, readProcessWithExitCode)
 
@@ -16,6 +16,12 @@ main = do
   setEnv "GHC_ENVIRONMENT" "-"
   mapM_ unsetEnv ["GHC_PACKAGE_PATH", "STACK_YAML"]
   args <- getArgs
+  case args of
+    ["--archive-fixtures"] -> checkArchive "stack.yaml" ["--self-test"]
+    _ -> verifyRelease args
+
+verifyRelease :: [String] -> IO ()
+verifyRelease args = do
   version <- case args of
     [] -> pure "9.10.3"
     [selected] | selected `elem` supported -> pure selected
@@ -41,6 +47,7 @@ main = do
   candidate <- mkdtemp (work </> version ++ "-")
   putStrLn ("Build and archive evidence at " ++ candidate)
 
+  checkArchive stackPlan ["--self-test"]
   verifyManifest candidate
   callProcess "cabal" ["check"]
   stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
@@ -54,8 +61,11 @@ main = do
   stack ["sdist", "--tar-dir", stackDir]
   callProcess "cabal" ["sdist", "--output-directory=" ++ cabalDir]
   snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
+  files <- map normalise . lines <$> readProcess "cabal" ["sdist", "--list-only"] ""
+  let inventory = candidate </> "expected-files.txt"
+  writeFile inventory (unlines files)
   forM_ [stackDir, cabalDir] $ \archiveDir ->
-    verifyArchive root archiveDir snapshotDB snapshotBin warnings
+    verifyArchive (checkArchive stackPlan) root archiveDir inventory files snapshotDB snapshotBin warnings
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "ci/stack"]
   putStrLn ("Verified source and both archive consumers at Git revision " ++ revision)
 
@@ -100,11 +110,17 @@ verifyInventory stackArgs = do
 packageDBs :: [FilePath] -> [String]
 packageDBs dbs = "--no-user-package-db" : map ("--package-db=" ++) dbs
 
-verifyArchive :: FilePath -> FilePath -> FilePath -> FilePath -> [String] -> IO ()
-verifyArchive root archiveDir snapshotDB snapshotBin warnings = do
+checkArchive :: FilePath -> [String] -> IO ()
+checkArchive stackPlan args = callProcess "stack"
+  (["--stack-yaml", stackPlan, "--system-ghc", "--no-install-ghc", "--lock-file", "error-on-write",
+    "exec", "--package", "zlib", "--", "runghc", "-package=zlib", "-ici", "ci/CheckArchive.hs"] ++ args)
+
+verifyArchive :: ([String] -> IO ()) -> FilePath -> FilePath -> FilePath -> [FilePath] -> FilePath -> FilePath -> [String] -> IO ()
+verifyArchive check root archiveDir inventory expected snapshotDB snapshotBin warnings = do
   let package = "ollama-client-0.1.0.0"
-      source = archiveDir </> package
-      archive = source ++ ".tar.gz"
+      staging = archiveDir </> "staged"
+      source = staging </> package
+      archive = archiveDir </> package ++ ".tar.gz"
       installed = archiveDir </> "pkgdb"
       prefix = archiveDir </> "install"
       consumer = archiveDir </> "consumer"
@@ -112,16 +128,13 @@ verifyArchive root archiveDir snapshotDB snapshotBin warnings = do
       -- The pinned API is registered in the locked snapshot. The checkout
       -- Client lives in a separate package DB that is invisible here.
       databases = [snapshotDB, installed]
-  callProcess "sha256sum" ["--", archive]
-  callProcess "gzip" ["-t", "--", archive]
-  listing <- map (drop (length package + 1)) . lines <$> readProcess "tar" ["-tzf", archive] ""
   docs <- treeFiles (root </> "docs")
   examples <- treeFiles (root </> "examples")
   let required = ["package.yaml", "ollama-client.cabal", "README.md", "AGENTS.md", "LICENSE", "ci/consumer/Main.hs", "test/Fixture.hs"]
         ++ map ("docs" </>) docs ++ map ("examples" </>) examples
-  forM_ required $ \file -> unless (file `elem` listing) (fail (archive ++ " lacks " ++ file))
-  writeFile (archiveDir </> "contents.txt") (unlines listing)
-  callProcess "tar" ["-xzf", archive, "-C", archiveDir]
+  forM_ required $ \file -> unless (file `elem` expected) (fail (archive ++ " lacks " ++ file))
+  check [root, package, inventory, archive, staging]
+  writeFile (archiveDir </> "contents.txt") (unlines expected)
   callProcess "ghc-pkg" ["init", installed]
   withCurrentDirectory source $ do
     manifest <- readFile "ollama-client.cabal"
