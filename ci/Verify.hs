@@ -51,8 +51,9 @@ main = do
   mapM_ (createDirectoryIfMissing True) [stackDir, cabalDir]
   stack ["sdist", "--tar-dir", stackDir]
   callProcess "cabal" ["sdist", "--output-directory=" ++ cabalDir]
+  snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
   forM_ [stackDir, cabalDir] $ \archiveDir ->
-    verifyArchive root archiveDir snapshotDB warnings
+    verifyArchive root archiveDir snapshotDB snapshotBin warnings
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "ci/stack"]
   putStrLn ("Verified source and both archive consumers at Git revision " ++ revision)
 
@@ -97,8 +98,8 @@ verifyInventory stackArgs = do
 packageDBs :: [FilePath] -> [String]
 packageDBs dbs = "--no-user-package-db" : map ("--package-db=" ++) dbs
 
-verifyArchive :: FilePath -> FilePath -> FilePath -> [String] -> IO ()
-verifyArchive root archiveDir snapshotDB warnings = do
+verifyArchive :: FilePath -> FilePath -> FilePath -> FilePath -> [String] -> IO ()
+verifyArchive root archiveDir snapshotDB snapshotBin warnings = do
   let package = "ollama-client-0.1.0.0"
       source = archiveDir </> package
       archive = source ++ ".tar.gz"
@@ -123,9 +124,12 @@ verifyArchive root archiveDir snapshotDB warnings = do
     unless (all (not . ("executable " `isPrefixOf`)) (lines manifest)) (fail "archive defines an executable")
     writeFile "Setup.hs" "import Distribution.Simple (defaultMain)\nmain :: IO ()\nmain = defaultMain\n"
     let setup = callProcess "runghc" . (["-package-env=-", "Setup.hs"] ++)
-    setup (["configure", "--disable-tests", "--prefix=" ++ prefix, "--package-db=clear", "--package-db=global"]
+    setup (["configure", "--enable-tests", "--ghc-options=" ++ unwords warnings,
+            "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
+            "--package-db=clear", "--package-db=global"]
       ++ map ("--package-db=" ++) databases)
     setup ["build"]
+    setup ["test", "client-spec", "--show-details=always", "--test-option=--seed=9124"]
     setup ["copy"]
     setup ["register", "--gen-pkg-config=" ++ conf]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
