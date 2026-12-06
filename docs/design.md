@@ -1,26 +1,35 @@
 # Client design
 
-## Executive summary
+One scoped `Client` executes the pinned native API through three typed executors. The pure package supplies the request head, encoded payload and status-selected interpreter. The Client manages HTTP and TLS, permissions, deadlines and cleanup.
 
-A Haskell application should be able to ask Ollama a question, consume a streamed answer or send verified bytes. The package ships a library. The guide and its tests will use the same examples.
+| Prepared operation | Configured-server identity | Cloud identity | Builders (prefix each with `prepare`) |
+| --- | --- | --- | --- |
+| Single | ConfiguredByExecutor | | BlobHead, Copy, Create, Delete, EmbedWithRunner, LegacyEmbeddings, ModelRecommendations, NativeChat, NativeGenerate, NativePS, NativeSystemOne, PS, Pull, Push, Root, RootHead, Show, ShowDiscovery, Status, TagsHead, Version, VersionHead |
+| Single | ConfiguredByExecutor | DirectCloudBearer | Chat, Embed, Generate, SystemOne |
+| Single | ConfiguredByExecutor | PublicCloudCatalog | Tags, NativeTags, TagsDiscovery |
+| Single | SignedInServerAccount | DirectCloudBearer | Balance, Usage |
+| Single | SignedInServerAccount | | Disconnect, Me, Signout, WebFetchExperimental, WebSearchExperimental |
+| Single | | DirectCloudBearer | WebFetch, WebSearch |
+| Stream | ConfiguredByExecutor | DirectCloudBearer | ChatStream, GenerateStream |
+| Stream | ConfiguredByExecutor | | CreateStream, NativeChatStream, NativeGenerateStream, PullStream, PushStream |
+| Upload | ConfiguredByExecutor | | BlobUpload |
 
-## Caller choices
+The inventory suite checks each of the 46 builders at its permitted destinations, a total of 57 builder/destination pairs, plus the local extensions branch of Embed. Its loopback receiver checks the exact method, encoded path and query, media type, payload and credential. Each stream executes in both terminal modes, and the blob upload executes from both sources. HTTPS test connections use a fixture CA and route physical sockets to loopback while preserving the original Host and SNI. The verifier compares the inventory against the exports of the installed API pin.
 
-| Task | Proposed behavior |
-| --- | --- |
-| Single response | Execute a prepared operation. Select its response rule using the actual HTTP status. |
-| Streaming | Offer direct return of the final result or a per-call terminal handler. Deliver progress in order, honor early Stop and consume the final delta once. |
-| Upload | Accept immutable bytes or make a bounded private snapshot of a caller-supplied file. Verify the digest before sending the same bytes. |
+## Resource ownership
 
-The client owns HTTP/TLS, credential routing, timeouts and cleanup. The pure package owns wire formats, framing and status-specific interpreters. A model-catalog caller can select any supported projection and use the same single-response executor. The API dependency baseline is [5e151d2](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e).
+Admission and aggregate staging reservations are atomic. Scope exit removes the manager and credential sources from admission immediately. Admitted calls retain their own reference until they finish release. A cancelled closer leaves those calls responsible for their resources. The manager disables idle connections and reused-connection retries, and both proxy policies are direct. Requests disable redirections and cookie handling.
+
+The monotonic overall deadline starts at admission. An earlier transport deadline can interrupt before headers or during an idle body read. Callbacks run between reads. Timer expiry can be delayed by code that masks or suppresses interruption. External asynchronous exceptions propagate.
+
+Body semantics come from the selected prepared rule. Unexpected statuses return immediately and leave the body unread. Body-bearing responses use identity encoding, checked before parsing. HEAD and 204 inherit the HTTP transport's empty-body behavior. Framing bounds include CR and exclude the LF delimiter. The reader processes one record before deciding whether to inspect any buffered remainder.
+
+An upload's source and configured quotas are checked before dispatch. A snapshot copies bounded chunks from one opened regular file, hashing and reserving space as it writes. On POSIX a 0600 temporary file is unlinked before copying. The private handle is rewound and used for the entire transfer. If a process terminates between exclusive creation and unlink, an empty owner-only file may remain in the system temporary directory. If staging release fails, its reserved bytes stay charged to the client.
 
 ## Design and delivery record
 
-Existing planning issues retain their discussion and sub-issue history. Link new Client decisions back to the relevant issue.
-
-- [Public signatures and decisions](https://github.com/black-belt-badger/ollama-api/issues/30)
-- [Single calls, streaming and cancellation](https://github.com/black-belt-badger/ollama-api/issues/31)
-- [Upload source ownership](https://github.com/black-belt-badger/ollama-api/issues/32)
-- [Examples, package acceptance and review](https://github.com/black-belt-badger/ollama-api/issues/33)
-
-Before implementation, review lifetime, identity and error precedence. Deliver user examples alongside features. Run those examples with Hspec, exercise invariants with QuickCheck and verify them against an installation from the source archive. Publication has its own [release decision](https://github.com/black-belt-badger/ollama-api/issues/25).
+- [Public signatures and inventory](https://github.com/black-belt-badger/ollama-client/issues/5)
+- [Streaming decisions](https://github.com/black-belt-badger/ollama-client/issues/6) and [upload decisions](https://github.com/black-belt-badger/ollama-client/issues/7)
+- [Reconciled design](https://github.com/black-belt-badger/ollama-client/issues/8) and [compiler matrix](https://github.com/black-belt-badger/ollama-client/issues/21)
+- Earlier planning on the API repository retains the [signature](https://github.com/black-belt-badger/ollama-api/issues/30), [transport](https://github.com/black-belt-badger/ollama-api/issues/31), [upload ownership](https://github.com/black-belt-badger/ollama-api/issues/32) and [package acceptance](https://github.com/black-belt-badger/ollama-api/issues/33) discussions.
+- [Pinned API source](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e) and [paired release decision](https://github.com/black-belt-badger/ollama-api/issues/25)

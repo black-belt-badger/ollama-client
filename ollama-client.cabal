@@ -1,29 +1,112 @@
-cabal-version: 2.4
-name: ollama-client
-version: 0.1.0.0
-synopsis: Haskell client for executing native Ollama operations
-description: Library bootstrap for an HTTP client built on the pure Ollama API.
-category: Network
-license: MIT
-license-file: LICENSE
-author: Marek Dudek
-maintainer: Marek Dudek
-build-type: Simple
-extra-doc-files: README.md, docs/design.md
+cabal-version: 1.18
+
+-- This file has been generated from package.yaml by hpack version 0.39.6.
+--
+-- see: https://github.com/sol/hpack
+
+name:           ollama-client
+version:        0.1.0.0
+synopsis:       Managed HTTP client for native Ollama operations
+description:    Execute prepared Ollama operations with scoped HTTP and TLS, bounded streaming, and digest-verified blob uploads.
+category:       Network
+homepage:       https://github.com/black-belt-badger/ollama-client#readme
+bug-reports:    https://github.com/black-belt-badger/ollama-client/issues
+author:         Marek Dudek
+maintainer:     Marek Dudek
+license:        MIT
+license-file:   LICENSE
+build-type:     Simple
+tested-with:
+    GHC == 9.2.8, GHC == 9.4.8, GHC == 9.6.7, GHC == 9.8.4, GHC == 9.10.3, GHC == 9.12.4
+extra-source-files:
+    package.yaml
+    examples/OllamaExamples.hs
+    ci/consumer/Main.hs
+extra-doc-files:
+    README.md
+    AGENTS.md
+    docs/design.md
 
 source-repository head
   type: git
-  location: https://github.com/black-belt-badger/ollama-client.git
+  location: https://github.com/black-belt-badger/ollama-client
 
 library
-  exposed-modules: Ollama.Client
-  hs-source-dirs: src
-  build-depends: base >=4.20 && <4.21
+  exposed-modules:
+      Ollama.Native.Client
+  other-modules:
+      Ollama.Native.Client.Config
+      Ollama.Native.Client.Runtime
+      Ollama.Native.Client.Stream
+      Ollama.Native.Client.Upload
+      Paths_ollama_client
+  hs-source-dirs:
+      src
+  ghc-options: -Wall -Wcompat
+  build-depends:
+      base >=4.16.4 && <4.22
+    , bytestring ==0.12.*
+    , cryptohash-sha256 >=0.11.102.1 && <0.12
+    , directory ==1.3.*
+    , http-client >=0.7.19 && <0.8
+    , http-client-tls >=0.3.6.4 && <0.4
+    , http-types ==0.12.*
+    , network-uri ==2.6.*
+    , ollama-api ==0.1.2.0
+    , stm ==2.5.*
+    , text ==2.1.*
+    , unix >=2.7 && <2.9
   default-language: Haskell2010
 
 test-suite client-spec
   type: exitcode-stdio-1.0
   main-is: Spec.hs
-  hs-source-dirs: test
-  build-depends: base, ollama-client, ollama-api ==0.1.2.0, hspec, QuickCheck, text
+  other-modules:
+      Assertions
+      BootstrapSpec
+      ClientSpec
+      Fixture
+      InventoryCases
+      InventoryFixture
+      InventorySpec
+      StreamSpec
+      TLSFixture
+      UploadSpec
+      OllamaExamples
+      Ollama.Native.Client
+      Ollama.Native.Client.Config
+      Ollama.Native.Client.Runtime
+      Ollama.Native.Client.Stream
+      Ollama.Native.Client.Upload
+      Paths_ollama_client
+  hs-source-dirs:
+      test
+      examples
+      src
+  ghc-options: -Wall -Wcompat -threaded
+  build-tool-depends:
+      hspec-discover:hspec-discover
+  build-depends:
+      QuickCheck
+    , async
+    , base >=4.16.4 && <4.22
+    , bytestring ==0.12.*
+    , cryptohash-sha256 >=0.11.102.1 && <0.12
+    , crypton-connection
+    , crypton-x509-store
+    , directory ==1.3.*
+    , filepath
+    , hspec
+    , http-client >=0.7.19 && <0.8
+    , http-client-tls >=0.3.6.4 && <0.4
+    , http-types ==0.12.*
+    , network
+    , network-uri ==2.6.*
+    , ollama-api ==0.1.2.0
+    , process
+    , stm ==2.5.*
+    , temporary
+    , text ==2.1.*
+    , tls
+    , unix >=2.7 && <2.9
   default-language: Haskell2010

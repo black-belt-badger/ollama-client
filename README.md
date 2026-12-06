@@ -1,11 +1,58 @@
 # ollama-client
 
-A Haskell library in development for applications that talk to Ollama. The companion [ollama-api](https://github.com/black-belt-badger/ollama-api) package prepares requests and interprets responses. This library will own HTTP execution and resource lifetime.
+Execute native Ollama operations from Haskell. The [ollama-api](https://github.com/black-belt-badger/ollama-api) package prepares requests and decodes replies. This library supplies scoped HTTP and TLS, credential routing, streamed callbacks and verified blob uploads.
 
-The bootstrap provides a library component and offline tests. Client operations are still in design.
+## Ask a local model
+
+Choose a model already available on your local Ollama server. The library uses numeric IPv4 loopback on port 11434 by default.
+
+```haskell
+{-# LANGUAGE OverloadedStrings #-}
+import qualified Ollama.Native.Client as Client
+import Ollama.Native.Contracts
+import Ollama.Native.Operations
+
+main :: IO ()
+main = case mkModel "your-local-model" of
+  Nothing -> fail "Invalid model name"
+  Just model -> do
+    let input = chatInput model [userMessage "Say hello"] defaultChatOptions
+    answer <- Client.withClient Client.localConfig $ \client ->
+      Client.runSingle client (prepareChat ConfiguredServer input)
+    print (fmap (chatContent . finalMessage) answer)
+```
+
+The [guide examples](examples/OllamaExamples.hs) include this request, typed failure handling, both streaming modes, early Stop, public catalog, explicit bearer sources, adjusted limits and both upload sources. The offline suite and the installed archive consumers compile the same module. `Ollama.Native.Client` is the package's public module. If you imported the empty `Ollama.Client` module from a bootstrap checkout, update the import.
+
+## Choose a destination and executor
+
+| Prepared type | Client executor | Result |
+| --- | --- | --- |
+| `PreparedSingle a` | `runSingle` | The typed value selected by the actual response status |
+| `PreparedStream part final` | `runStream` | Progress callbacks followed by a returned terminal value or `Stopped` |
+| `PreparedStream part final` | `runStreamWithTerminal` | Progress callbacks followed by one terminal handler or `Stopped` |
+| `PreparedUpload a` | `runUpload` | A typed result after verifying and sending `Bytes` or `Snapshot` |
+
+A stream's terminal value can carry a final delta. With `runStream`, consume it from `Completed final`. With `runStreamWithTerminal`, consume it in the handler and return any receipt you want. Progress runs serially. Returning `Stop` releases the response without another callback or read. The server may continue processing.
+
+`mkServerOrigin` validates HTTPS origins and credential-free HTTP on `127.0.0.1` and `[::1]`. `setServer` installs the configured origin, its optional bearer source and the server-account policy together. The server-account opt-in lets that server use its own signed-in account. `setCloudBearer` configures authorization for direct authenticated operations at `https://ollama.com`. Public cloud catalog operations skip credential lookup. The library uses system certificate trust and verifies hostnames.
+
+`withClient` admits concurrent invocations up to a configurable limit. At capacity, a new call fails promptly. On scope exit it closes admission and waits for admitted calls to release their resources. Escaped handles return `ClientClosed`. Each request releases its connection and runs at most once. Cancellation from the caller propagates after cleanup.
+
+Match on `failure`, `failurePhase` and `remoteOutcome` for redacted errors. `Unknown` means transport may have submitted the request before a conclusive response. `ReceivedStatus` carries a known status independently of decoding. Application effects can also outlive an interrupted stream callback.
+
+`setLimits` validates a record based on `defaultLimits`. Defaults are 32 concurrent calls, 30 minutes per invocation, 120 seconds through headers, and 120 seconds per idle body read. Accepted single bodies are limited to 32 MiB and individual stream records to 8 MiB. Uploads and aggregate staging are limited independently to 1 GiB and 2 GiB. Uploads verify SHA-256 before dispatch. File uploads stage through one private open object on POSIX and unlink it before copying.
 
 ## Build and test
 
-Use Stack 3.11.1 and GHC 9.10.3. Run `runghc ci/Verify.hs` from the repository root. Stack needs network access to acquire dependencies on a fresh machine. Tests use synthetic inputs.
+Use Stack 3.11.1, Cabal 3.16.1.0, Hpack 0.39.6 on your executable path, and GHC 9.10.3 for the default plan. You also need Git, tar and the native tools required by your GHC bindist. The fixture suite uses `openssl` to generate a short-lived test certificate and listens only on loopback. Run this from the repository root.
 
-[Client design](docs/design.md) · [Contributor and agent workflow](AGENTS.md) · [Delivery milestone](https://github.com/black-belt-badger/ollama-api/milestone/1)
+```sh
+runghc ci/Verify.hs
+```
+
+The verifier checks Cabal regeneration drift before invoking Stack, builds the library and Haddock, runs the seeded offline suite, and installs and runs examples from independent Stack and Cabal source archives. It prints the directory holding that run's archives, installed package databases and consumer binaries. To select another plan, put its GHC first on `PATH` and pass its version to the same command. CI runs all six Linux plans on the proposed PR head.
+
+Edit `package.yaml` for package changes, then run `hpack --force` and include `ollama-client.cabal` with the change. The Stack plans and lockfiles pin the public API source at [5e151d2](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e). The test matrix covers Linux with GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.10.3 and 9.12.4. Other platforms have no release evidence in this repository.
+
+[Client design and operation inventory](docs/design.md) · [Contributor workflow](AGENTS.md) · [Delivery milestone](https://github.com/black-belt-badger/ollama-api/milestone/1)

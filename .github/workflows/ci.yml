@@ -11,8 +11,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
+    name: GHC ${{ matrix.ghc }} package and archive consumers
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        ghc: ['9.2.8', '9.4.8', '9.6.7', '9.8.4', '9.10.3', '9.12.4']
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -20,14 +25,28 @@ jobs:
           persist-credentials: false
       - uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d
         with:
-          ghc-version: '9.10.3'
+          ghc-version: ${{ matrix.ghc }}
           cabal-version: '3.16.1.0'
           stack-version: '3.11.1'
           enable-stack: true
           cabal-update: false
+      - name: Install pinned Hpack
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          archive="$RUNNER_TEMP/hpack-0.39.6-linux.gz"
+          curl --fail --silent --show-error --location \
+            https://github.com/sol/hpack/releases/download/0.39.6/hpack_linux.gz --output "$archive"
+          printf '%s  %s\n' 217042ab6bbbd831dd887baaefdeebe70841f601bda22d9ce013a35e1a1f7467 "$archive" | sha256sum --check
+          gzip -dc "$archive" > "$HOME/.local/bin/hpack"
+          chmod 755 "$HOME/.local/bin/hpack"
+          printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Cache compiled Stack dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.stack/snapshots
-          key: stack-snapshots-v1-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-stack-3.11.1-${{ hashFiles('stack.yaml', 'stack.yaml.lock') }}
-      - run: runghc ci/Verify.hs
+          key: stack-snapshots-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'ci/stack/*.yaml', 'ci/stack/*.yaml.lock') }}
+      - name: Verify source package and archive consumers
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: runghc ci/Verify.hs ${{ matrix.ghc }}
