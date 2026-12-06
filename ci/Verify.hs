@@ -72,6 +72,9 @@ verifyRelease args = do
 supported :: [String]
 supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
 
+releaseFiles :: [FilePath]
+releaseFiles = ["package.yaml", "LICENSE", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
+
 verifyManifest :: FilePath -> IO ()
 verifyManifest candidate = do
   existing <- findExecutable "hpack"
@@ -85,7 +88,7 @@ verifyManifest candidate = do
   unless (hpackVersion == "hpack version 0.39.6") (fail ("expected Hpack 0.39.6, found " ++ hpackVersion))
   let scratch = candidate </> "manifest"
   createDirectory scratch
-  forM_ ["package.yaml", "README.md", "AGENTS.md", "LICENSE"] (\file -> copyFile file (scratch </> file))
+  forM_ releaseFiles (\file -> copyFile file (scratch </> file))
   forM_ ["src", "test", "examples", "docs", "ci/consumer"] (\dir -> copyTree dir (scratch </> dir))
   withCurrentDirectory scratch $ callProcess hpack ["--force"]
   callProcess "diff" ["-u", "ollama-client.cabal", scratch </> "ollama-client.cabal"]
@@ -130,7 +133,7 @@ verifyArchive check root archiveDir inventory expected snapshotDB snapshotBin wa
       databases = [snapshotDB, installed]
   docs <- treeFiles (root </> "docs")
   examples <- treeFiles (root </> "examples")
-  let required = ["package.yaml", "ollama-client.cabal", "README.md", "AGENTS.md", "LICENSE", "ci/consumer/Main.hs", "test/Fixture.hs"]
+  let required = releaseFiles ++ ["ollama-client.cabal", "ci/consumer/Main.hs", "test/Fixture.hs"]
         ++ map ("docs" </>) docs ++ map ("examples" </>) examples
   forM_ required $ \file -> unless (file `elem` expected) (fail (archive ++ " lacks " ++ file))
   check [root, package, inventory, archive, staging]

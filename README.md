@@ -2,6 +2,21 @@
 
 Execute native Ollama operations from Haskell. The [ollama-api](https://github.com/black-belt-badger/ollama-api) package prepares requests and decodes replies. This library supplies scoped HTTP and TLS, credential routing, streamed callbacks and verified blob uploads.
 
+## Select packages
+
+Declare both `ollama-api` and `ollama-client` in your application's
+`build-depends` when you import the prepared contracts and their executor.
+This development version requires `ollama-api >= 0.1.2.0 && < 0.2`.
+For a local rehearsal before the
+[coordinated first release](https://github.com/black-belt-badger/ollama-api/issues/25),
+place both candidate archives beside your application's Cabal file and
+use a `cabal.project` such as:
+
+```cabal
+packages: . ollama-api-0.1.2.0.tar.gz ollama-client-0.1.0.0.tar.gz
+constraints: text-iso8601 >= 0.1.1.2
+```
+
 ## Ask a local model
 
 Choose a model already available on your local Ollama server. The library uses numeric IPv4 loopback on port 11434 by default.
@@ -64,4 +79,6 @@ Run `runghc ci/Verify.hs --archive-fixtures` for the archive regression cases al
 
 Edit `package.yaml` for package changes, then run `hpack --force` and include `ollama-client.cabal` with the change. The Stack plans and lockfiles pin the public API source at [5e151d2](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e). The test matrix covers Linux with GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.10.3 and 9.12.4. Other platforms have no release evidence in this repository.
 
-[Client design and operation inventory](docs/design.md) · [Contributor workflow](AGENTS.md) · [Delivery milestone](https://github.com/black-belt-badger/ollama-api/milestone/1)
+[Client design and operation inventory](docs/design.md) ·
+[Development changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) ·
+[Security reporting](SECURITY.md) · [MIT licence](LICENSE)
