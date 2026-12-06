@@ -43,7 +43,7 @@ main = do
 
   verifyManifest candidate
   callProcess "cabal" ["check"]
-  stack ["test", "--rerun-tests", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
+  stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
   verifyInventory stackArgs
   snapshotDB <- askStack ["path", "--snapshot-pkg-db"]
   readProcess "ghc-pkg" (packageDBs [snapshotDB] ++ ["describe", "--expand-pkgroot", "ollama-api-0.1.2.0"]) ""
