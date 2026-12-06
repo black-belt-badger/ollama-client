@@ -6,6 +6,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-24.04
@@ -22,4 +25,9 @@ jobs:
           stack-version: '3.11.1'
           enable-stack: true
           cabal-update: false
+      - name: Cache compiled Stack dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.stack/snapshots
+          key: stack-snapshots-v1-${{ runner.os }}-${{ runner.arch }}-ghc-9.10.3-stack-3.11.1-${{ hashFiles('stack.yaml', 'stack.yaml.lock') }}
       - run: bash ci/verify.sh
