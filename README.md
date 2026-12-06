@@ -24,6 +24,8 @@ main = case mkModel "your-local-model" of
 
 The [guide examples](examples/OllamaExamples.hs) include this request, typed failure handling, both streaming modes, early Stop, public catalog, explicit bearer sources, adjusted limits and both upload sources. The offline suite and the installed archive consumers compile the same module. `Ollama.Native.Client` is the package's public module. If you imported the empty `Ollama.Client` module from a bootstrap checkout, update the import.
 
+The [package boundary](docs/design.md#package-boundary) describes which components can use the offline transport fixtures.
+
 ## Choose a destination and executor
 
 | Prepared type | Client executor | Result |
