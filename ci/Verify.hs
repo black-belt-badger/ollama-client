@@ -5,7 +5,7 @@ import Data.Char (isSpace)
 import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.Set as Set
 import System.Directory
-import System.Environment (getArgs, getEnv, lookupEnv)
+import System.Environment (getArgs, getEnv, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Temp (mkdtemp)
@@ -13,13 +13,16 @@ import System.Process (callProcess, readProcess, readProcessWithExitCode)
 
 main :: IO ()
 main = do
+  setEnv "GHC_ENVIRONMENT" "-"
+  mapM_ unsetEnv ["GHC_PACKAGE_PATH", "STACK_YAML"]
   args <- getArgs
   version <- case args of
     [] -> pure "9.10.3"
     [selected] | selected `elem` supported -> pure selected
     _ -> fail ("usage: runghc ci/Verify.hs [GHC version " ++ unwords supported ++ "]")
-  actualCompiler <- trim <$> readProcess "ghc" ["--numeric-version"] ""
-  unless (actualCompiler == version) (fail ("expected GHC " ++ version ++ ", found " ++ actualCompiler))
+  forM_ [("ghc", version), ("stack", "3.11.1"), ("cabal", "3.16.1.0")] $ \(tool, wanted) -> do
+    actual <- trim <$> readProcess tool ["--numeric-version"] ""
+    unless (actual == wanted) (fail ("expected " ++ tool ++ " " ++ wanted ++ ", found " ++ actual))
   revision <- trim <$> readProcess "git" ["rev-parse", "HEAD"] ""
   expected <- lookupEnv "EXPECTED_SHA"
   forM_ expected $ \sha -> do
@@ -28,7 +31,7 @@ main = do
     unless (null dirty) (fail "exact-head verification requires a clean checkout")
   putStrLn ("Verifying Client " ++ revision ++ " with GHC " ++ version)
   let stackPlan = if version == "9.10.3" then "stack.yaml" else "ci/stack/" ++ version ++ ".yaml"
-      stackArgs = ["--stack-yaml", stackPlan, "--system-ghc", "--lock-file", "error-on-write"]
+      stackArgs = ["--stack-yaml", stackPlan, "--system-ghc", "--no-install-ghc", "--lock-file", "error-on-write"]
       stack = callProcess "stack" . (stackArgs ++)
       askStack options = trim <$> readProcess "stack" (stackArgs ++ options) ""
       warnings = ["-Wall", "-Wcompat", "-Werror"]
@@ -40,8 +43,7 @@ main = do
 
   verifyManifest candidate
   callProcess "cabal" ["check"]
-  stack ["build", "--no-test", "--ghc-options=" ++ unwords warnings]
-  stack ["test", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
+  stack ["test", "--rerun-tests", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
   verifyInventory stackArgs
   snapshotDB <- askStack ["path", "--snapshot-pkg-db"]
   readProcess "ghc-pkg" (packageDBs [snapshotDB] ++ ["describe", "--expand-pkgroot", "ollama-api-0.1.2.0"]) ""
@@ -110,6 +112,8 @@ verifyArchive root archiveDir snapshotDB snapshotBin warnings = do
       -- The pinned API is registered in the locked snapshot. The checkout
       -- Client lives in a separate package DB that is invisible here.
       databases = [snapshotDB, installed]
+  callProcess "sha256sum" ["--", archive]
+  callProcess "gzip" ["-t", "--", archive]
   listing <- map (drop (length package + 1)) . lines <$> readProcess "tar" ["-tzf", archive] ""
   docs <- treeFiles (root </> "docs")
   examples <- treeFiles (root </> "examples")
@@ -123,15 +127,22 @@ verifyArchive root archiveDir snapshotDB snapshotBin warnings = do
     manifest <- readFile "ollama-client.cabal"
     unless (all (not . ("executable " `isPrefixOf`)) (lines manifest)) (fail "archive defines an executable")
     writeFile "Setup.hs" "import Distribution.Simple (defaultMain)\nmain :: IO ()\nmain = defaultMain\n"
-    let setup = callProcess "runghc" . (["-package-env=-", "Setup.hs"] ++)
-    setup (["configure", "--enable-tests", "--ghc-options=" ++ unwords warnings,
-            "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
-            "--package-db=clear", "--package-db=global"]
-      ++ map ("--package-db=" ++) databases)
-    setup ["build"]
-    setup ["test", "--show-details=always", "--test-option=--seed=9124"]
-    setup ["copy"]
-    setup ["register", "--gen-pkg-config=" ++ conf]
+    let setup buildDir command options = callProcess "runghc"
+          (["-package-env=-", "Setup.hs", command, "--builddir=" ++ buildDir] ++ options)
+        testSetup = setup "dist-test"
+        installSetup = setup "dist-install"
+        configure = ["--ghc-options=" ++ unwords warnings,
+                     "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
+                     "--package-db=clear", "--package-db=global"]
+          ++ map ("--package-db=" ++) databases
+    testSetup "configure" ("--enable-tests" : configure)
+    testSetup "build" []
+    testSetup "test" ["--show-details=always", "--test-option=--seed=9124"]
+    installSetup "configure" ("--disable-tests" : configure)
+    installSetup "build" []
+    installSetup "haddock" []
+    installSetup "copy" []
+    installSetup "register" ["--gen-pkg-config=" ++ conf]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
   let registeredModules field = words <$> readProcess "ghc-pkg"
         (packageDBs databases ++ ["field", package, field, "--simple-output"]) ""

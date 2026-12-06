@@ -53,7 +53,13 @@ Use Stack 3.11.1, Cabal 3.16.1.0, Hpack 0.39.6 on your executable path, and GHC 
 runghc ci/Verify.hs
 ```
 
-The verifier checks Cabal regeneration drift before invoking Stack and builds the library and Haddock. It runs the discovered Hspec suite with seed 9124 in the checkout and from both the Stack and Cabal source archives. It also installs each archive separately and runs public examples against that installation. It prints the directory holding that run's archives, installed package databases and consumer binaries. To select another plan, put its GHC first on `PATH` and pass its version to the same command. CI runs all six Linux plans on the proposed PR head.
+The verifier checks Hpack regeneration before invoking Stack. It runs the seeded offline suite in the checkout, then builds, tests, and generates Haddock from independent Stack and Cabal source archives. It installs each archive with tests disabled in a separate build directory and package database, then compiles and runs the packaged examples against that installed Client and the pinned API. It prints the directory holding the archives, Haddocks, installed databases and consumer binaries.
+
+CI uses Ubuntu 24.04 and checks both the exact PR head and GitHub's proposed merge commit on all six plans. Push jobs check the triggering commit. To reproduce a job, check out its SHA, put the matching GHC and Haddock first on `PATH` and run the same verifier with that version. For example:
+
+```sh
+EXPECTED_SHA="$(git rev-parse HEAD)" runghc ci/Verify.hs 9.4.8
+```
 
 Edit `package.yaml` for package changes, then run `hpack --force` and include `ollama-client.cabal` with the change. The Stack plans and lockfiles pin the public API source at [5e151d2](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e). The test matrix covers Linux with GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.10.3 and 9.12.4. Other platforms have no release evidence in this repository.
 
