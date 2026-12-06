@@ -71,6 +71,7 @@ test-suite client-spec
       InventorySpec
       StreamSpec
       TLSFixture
+      TransportFixture
       UploadSpec
       OllamaExamples
       Ollama.Native.Client

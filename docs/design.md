@@ -24,6 +24,8 @@ The monotonic overall deadline starts at admission. An earlier transport deadlin
 
 Body semantics come from the selected prepared rule. Unexpected statuses return immediately and leave the body unread. Body-bearing responses use identity encoding, checked before parsing. HEAD and 204 inherit the HTTP transport's empty-body behavior. Framing bounds include CR and exclude the LF delimiter. The reader processes one record before deciding whether to inspect any buffered remainder.
 
+The invocation owns physical connection close even when the HTTP manager retires the connection while opening an empty response or reading the last body chunk. Cleanup preserves the strongest observed outcome and attaches a redacted release classification to an earlier failure. Caller cancellation during close propagates as an exception.
+
 An upload's source and configured quotas are checked before dispatch. A snapshot copies bounded chunks from one opened regular file, hashing and reserving space as it writes. On POSIX a 0600 temporary file is unlinked before copying. The private handle is rewound and used for the entire transfer. If a process terminates between exclusive creation and unlink, an empty owner-only file may remain in the system temporary directory. If staging release fails, its reserved bytes stay charged to the client.
 
 ## Design and delivery record

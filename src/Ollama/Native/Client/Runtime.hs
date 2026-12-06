@@ -1,8 +1,10 @@
+{-# LANGUAGE MagicHash #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Ollama.Native.Client.Runtime where
 
+import Control.Concurrent (ThreadId, myThreadId)
 import Control.Concurrent.STM
 import Control.Exception
 import Control.Monad (unless)
@@ -13,6 +15,8 @@ import Data.Char (toLower)
 import Data.IORef
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
+import GHC.Exts (keepAlive#)
+import GHC.IO (IO (..))
 import qualified Network.HTTP.Client as HTTP
 import qualified Network.HTTP.Client.Internal as HTTPInternal
 import Network.HTTP.Client.TLS (tlsManagerSettings)
@@ -80,8 +84,11 @@ instance Exception Fault
 data Resources = Resources
   { config :: !ClientConfig
   , manager :: !HTTP.Manager
+  , connectionOwners :: !ConnectionOwners
   , stagedBytes :: !(TVar Word64)
   }
+
+type ConnectionOwners = TVar [(ThreadId, IORef (Maybe HTTPInternal.Connection))]
 
 -- Closing drops the shared resources immediately. Admitted calls retain
 -- their own reference until they have released all resources.
@@ -105,9 +112,10 @@ withClient = withClientSettings tlsManagerSettings
 -- Private seam for local trusted TLS fixtures.
 withClientSettings :: HTTP.ManagerSettings -> ClientConfig -> (Client -> IO a) -> IO a
 withClientSettings settings cfg action = mask $ \restore -> do
-  mgr <- catchSync (HTTP.newManager (oneAttempt settings)) (throwIO ClientSetupFailed)
+  owners <- newTVarIO []
+  mgr <- catchSync (HTTP.newManager (ownConnections owners (oneAttempt settings))) (throwIO ClientSetupFailed)
   staged <- newTVarIO 0
-  scope <- newTVarIO (Open (Resources cfg mgr staged) 0)
+  scope <- newTVarIO (Open (Resources cfg mgr owners staged) 0)
   let close = do
         atomically $ modifyTVar' scope $ \state -> case state of
           Open _ count -> Closing count
@@ -125,6 +133,32 @@ oneAttempt = HTTP.managerSetProxy HTTP.noProxy . suppressReuse
       , HTTP.managerRetryableException = const False
       , HTTP.managerResponseTimeout = HTTP.responseTimeoutNone
       }
+
+-- With pooling and redirects disabled, responseOpen acquires one connection
+-- on the calling thread. The pool can retire it at headers or body EOF and
+-- can swallow close exceptions. Give physical close to the invocation so it
+-- runs outside the pool after status selection and response interpretation.
+ownConnections :: ConnectionOwners -> HTTP.ManagerSettings -> HTTP.ManagerSettings
+ownConnections owners settings = settings
+  { HTTP.managerRawConnection = attach <$> HTTP.managerRawConnection settings
+  , HTTP.managerTlsConnection = attach <$> HTTP.managerTlsConnection settings
+  }
+  where
+    attach connect address hostname port = mask_ $ do
+      thread <- myThreadId
+      registered <- readTVarIO owners
+      case lookup thread registered of
+        Nothing -> throwIO (userError "HTTP connection has no invocation owner")
+        Just slot -> do
+          connection <- connect address hostname port
+          writeIORef slot (Just connection)
+          pure connection { HTTPInternal.connectionClose = pure () }
+
+-- http-client also attaches a weak close finalizer to its read buffer.
+-- Retain the entire connection while explicitly running its close action.
+closePhysical :: HTTPInternal.Connection -> IO ()
+closePhysical connection = case HTTPInternal.connectionClose connection of
+  IO close -> IO $ \state -> keepAlive# connection state close
 
 admit :: TVar Scope -> STM (Either Failure Resources)
 admit scope = do
@@ -296,22 +330,31 @@ preparedBody (API.JSONBytes bytes) = HTTP.RequestBodyLBS bytes
 withResponse :: Resources -> Invocation -> HTTP.Request
   -> (HTTP.Response HTTP.BodyReader -> IO a) -> IO a
 withResponse resources invocation request use = mask $ \restore -> do
+  thread <- myThreadId
+  physical <- newIORef Nothing
   acquired <- newIORef Nothing
-  let open = do
+  let owners = connectionOwners resources
+      owner = (thread, physical)
+      open = do
         writeIORef (outcome invocation) Unknown
         response <- atPhase invocation OpenThroughHeaders TransportFailed
-          (HTTP.responseOpen request (manager resources))
+          (bracket_
+            (atomically (modifyTVar' owners (owner :)))
+            (atomically (modifyTVar' owners (filter (/= owner))))
+            (HTTP.responseOpen request (manager resources)))
         writeIORef acquired (Just response)
         writeIORef (outcome invocation) (ReceivedStatus (responseCode response))
         pure response
       limits = clientLimits (config resources)
-      close response = do
-        _ <- recordCleanup invocation ResponseRelease (HTTP.responseClose response)
+      close release = do
+        _ <- recordCleanup invocation ResponseRelease release
         pure ()
-  response <- preserveFault invocation
-    (stageTimer invocation OpenThroughHeaders HeadersDeadline (headersTimeoutMicros limits) open)
-      `onException` (readIORef acquired >>= mapM_ close)
-  preserveFault invocation (restore (use response)) `finally` close response
+      cleanup =
+        (readIORef acquired >>= mapM_ (close . HTTP.responseClose))
+          `finally` (readIORef physical >>= mapM_ (close . closePhysical))
+  preserveFault invocation (do
+    response <- stageTimer invocation OpenThroughHeaders HeadersDeadline (headersTimeoutMicros limits) open
+    restore (use response)) `finally` cleanup
 
 responseCode :: HTTP.Response a -> Int
 responseCode = statusCode . HTTP.responseStatus

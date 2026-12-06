@@ -31,6 +31,7 @@ import System.Posix.Types (Fd)
 import Test.Hspec
 import Test.Hspec.QuickCheck (modifyMaxSuccess)
 import Test.QuickCheck
+import TransportFixture (rawCloseSettings)
 
 spec :: Spec
 spec = describe "digest-verified uploads" $ do
@@ -250,14 +251,27 @@ spec = describe "digest-verified uploads" $ do
           readIORef requests `shouldReturn` 1
           listDirectory directory `shouldReturn` ["source"]
 
-  it "preserves a verified remote disposition when release alone fails" $ do
+  it "preserves a verified HTTP 201 disposition when physical close alone fails" $ do
     digest <- digestFor ""
-    withHttp (\peer -> readRequest peer >> sendResponse peer 201 "") $ \port -> do
-      cfg <- localAt port
-      withClientSettings failingRelease cfg $ \client ->
-        Examples.sendBytes client digest "" `shouldReturn`
-          Left (Client.ClientError (Client.CleanupFailed Client.ResponseRelease) Client.Release
-            (Client.KnownUpload BlobCreated) Nothing)
+    forM_ [[], [("Connection", "close")]] $ \headers -> do
+      closes <- newIORef (0 :: Int)
+      let closeSocket close = do
+            _ <- close
+            modifyIORef' closes (+ 1)
+            ioError (userError "private socket close sentinel")
+          server peer = do
+            request <- readRequest peer
+            wireMethod request `shouldBe` "POST"
+            wireBody request `shouldBe` ""
+            sendHeaders peer 201 (("Content-Length", "0") : headers)
+            waitForClose peer
+      withHttp server $ \port -> do
+        cfg <- localAt port
+        withClientSettings (rawCloseSettings closeSocket) cfg $ \client ->
+          Examples.sendBytes client digest "" `shouldReturn`
+            Left (Client.ClientError (Client.CleanupFailed Client.ResponseRelease) Client.Release
+              (Client.KnownUpload BlobCreated) Nothing)
+        readIORef closes `shouldReturn` 1
 
   it "preserves an earlier failure and attaches only the release classification" $ do
     digest <- digestFor ""

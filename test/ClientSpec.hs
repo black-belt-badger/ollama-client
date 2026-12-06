@@ -5,8 +5,8 @@ module ClientSpec (spec) where
 import Assertions (shouldFail)
 import Control.Concurrent (newEmptyMVar, putMVar, takeMVar, yield)
 import Control.Concurrent.Async (async, cancel, cancelWith, wait, waitCatch, withAsync)
-import Control.Exception (AsyncException (ThreadKilled), bracket, fromException, toException, try)
-import Control.Monad (unless)
+import Control.Exception (AsyncException (ThreadKilled), bracket, finally, fromException, toException, try)
+import Control.Monad (forM_, unless)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BS8
 import Data.Either (isLeft)
@@ -24,6 +24,7 @@ import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 import TLSFixture
+import TransportFixture (rawCloseSettings)
 
 spec :: Spec
 spec = do
@@ -243,6 +244,43 @@ spec = do
       withReply 204 "" $ \client ->
         Client.runSingle client (prepareTagsDiscovery ConfiguredServer) >>=
           shouldFail (Client.ProtocolFailed Client.MissingBody) Client.DecodeBody (Client.ReceivedStatus 204)
+    it "propagates caller cancellation from physical close after HEAD and releases the socket" $
+      forM_ [[], [("Connection", "close")]] $ \headers -> do
+        closing <- newEmptyMVar
+        hold <- newEmptyMVar
+        closed <- newEmptyMVar
+        let closeSocket close = (putMVar closing () >> takeMVar hold) `finally` close
+            server peer = do
+              request <- readRequest peer
+              wireMethod request `shouldBe` "HEAD"
+              sendHeaders peer 200 (("Content-Length", "0") : headers)
+              waitForClose peer
+              putMVar closed ()
+        withHttp server $ \port -> do
+          cfg <- localAt port
+          withClientSettings (rawCloseSettings closeSocket) cfg $ \client ->
+            withAsync (Client.runSingle client prepareRootHead) $ \call -> do
+              takeMVar closing
+              cancelWith call ThreadKilled
+              result <- waitCatch call
+              either (\err -> fromException err `shouldBe` Just ThreadKilled)
+                (const (expectationFailure "cancellation returned a value")) result
+              takeMVar closed
+    it "retains HEAD success or primary status failure if physical close fails" $ do
+      let accepted = Client.ClientError (Client.CleanupFailed Client.ResponseRelease) Client.Release
+            (Client.KnownSuccess 200) Nothing
+          rejected = Client.ClientError (Client.UnexpectedStatus 503) Client.OpenThroughHeaders
+            (Client.ReceivedStatus 503) (Just Client.ResponseRelease)
+      forM_ [(200, accepted), (503, rejected)] $ \(code, expected) -> do
+        let closeSocket close = close >> ioError (userError "private socket close sentinel")
+            server peer = do
+              _ <- readRequest peer
+              sendHeaders peer code [("Connection", "close"), ("Content-Length", "0")]
+              waitForClose peer
+        withHttp server $ \port -> do
+          cfg <- localAt port
+          withClientSettings (rawCloseSettings closeSocket) cfg $ \client ->
+            Client.runSingle client prepareRootHead `shouldReturn` Left expected
     it "uses the optional-body rule while rejecting whitespace as an empty body" $ do
       model <- fixtureModel
       let operation = prepareCopy (CopyRequest model model)
