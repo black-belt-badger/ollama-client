@@ -25,6 +25,9 @@ explainFailure problem = case Client.failure problem of
   Client.UnexpectedStatus code -> "Ollama returned HTTP " ++ show code
   Client.TimedOut _ -> "The Ollama request timed out"
   Client.IncompleteStream -> "Ollama disconnected before the terminal record"
+  Client.CleanupFailed Client.ResponseRelease
+    | Client.KnownUpload BlobCreated <- Client.remoteOutcome problem ->
+        "Ollama created the blob before the connection failed to close"
   reason -> show reason
 
 live :: Client.Client -> ChatInput -> (ChatPart -> IO Client.StreamControl)

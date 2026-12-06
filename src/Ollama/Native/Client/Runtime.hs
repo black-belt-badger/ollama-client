@@ -19,13 +19,15 @@ import GHC.Exts (keepAlive#)
 import GHC.IO (IO (..))
 import qualified Network.HTTP.Client as HTTP
 import qualified Network.HTTP.Client.Internal as HTTPInternal
-import Network.HTTP.Client.TLS (tlsManagerSettings)
 import Network.HTTP.Types.Status (statusCode)
+import qualified Network.Socket as Socket
 import Ollama.BlobDigest (BlobUpload, blobUploadStatuses)
 import Ollama.Native.Client.Config
+import Ollama.Native.Client.Transport (transportSettings)
 import qualified Ollama.Native.Contracts as API
 import qualified Ollama.Native.Operations as API
 import System.Timeout (Timeout, timeout)
+import System.X509 (getSystemCertificateStore)
 
 -- | The phase in which an invocation observed a failure.
 data Phase
@@ -107,7 +109,7 @@ data Invocation = Invocation
 
 -- | Open a scoped client, close admission on scope exit and drain admitted calls.
 withClient :: ClientConfig -> (Client -> IO a) -> IO a
-withClient = withClientSettings tlsManagerSettings
+withClient = withClientSettings (transportSettings getSystemCertificateStore Socket.close')
 
 -- Private seam for local trusted TLS fixtures.
 withClientSettings :: HTTP.ManagerSettings -> ClientConfig -> (Client -> IO a) -> IO a

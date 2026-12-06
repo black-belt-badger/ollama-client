@@ -24,7 +24,7 @@ import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Hspec
 import TLSFixture
-import TransportFixture (rawCloseSettings)
+import TransportFixture (withCloseTransports)
 
 spec :: Spec
 spec = do
@@ -244,29 +244,32 @@ spec = do
       withReply 204 "" $ \client ->
         Client.runSingle client (prepareTagsDiscovery ConfiguredServer) >>=
           shouldFail (Client.ProtocolFailed Client.MissingBody) Client.DecodeBody (Client.ReceivedStatus 204)
-    it "propagates caller cancellation from physical close after HEAD and releases the socket" $
+    it "propagates caller cancellation from HTTP and TLS physical close after HEAD" $
       forM_ [[], [("Connection", "close")]] $ \headers -> do
         closing <- newEmptyMVar
         hold <- newEmptyMVar
         closed <- newEmptyMVar
-        let closeSocket close = (putMVar closing () >> takeMVar hold) `finally` close
+        closeCount <- newIORef (0 :: Int)
+        let closeSocket close = (putMVar closing () >> takeMVar hold)
+              `finally` (close >> modifyIORef' closeCount (+ 1))
             server peer = do
               request <- readRequest peer
               wireMethod request `shouldBe` "HEAD"
               sendHeaders peer 200 (("Content-Length", "0") : headers)
               waitForClose peer
               putMVar closed ()
-        withHttp server $ \port -> do
-          cfg <- localAt port
-          withClientSettings (rawCloseSettings closeSocket) cfg $ \client ->
+        withCloseTransports closeSocket server $ \settings cfg -> do
+          writeIORef closeCount 0
+          withClientSettings settings cfg $ \client ->
             withAsync (Client.runSingle client prepareRootHead) $ \call -> do
               takeMVar closing
               cancelWith call ThreadKilled
               result <- waitCatch call
               either (\err -> fromException err `shouldBe` Just ThreadKilled)
                 (const (expectationFailure "cancellation returned a value")) result
+              readIORef closeCount `shouldReturn` 1
               takeMVar closed
-    it "retains HEAD success or primary status failure if physical close fails" $ do
+    it "retains HEAD success or primary status failure if HTTP or TLS physical close fails" $ do
       let accepted = Client.ClientError (Client.CleanupFailed Client.ResponseRelease) Client.Release
             (Client.KnownSuccess 200) Nothing
           rejected = Client.ClientError (Client.UnexpectedStatus 503) Client.OpenThroughHeaders
@@ -277,9 +280,8 @@ spec = do
               _ <- readRequest peer
               sendHeaders peer code [("Connection", "close"), ("Content-Length", "0")]
               waitForClose peer
-        withHttp server $ \port -> do
-          cfg <- localAt port
-          withClientSettings (rawCloseSettings closeSocket) cfg $ \client ->
+        withCloseTransports closeSocket server $ \settings cfg ->
+          withClientSettings settings cfg $ \client ->
             Client.runSingle client prepareRootHead `shouldReturn` Left expected
     it "uses the optional-body rule while rejecting whitespace as an empty body" $ do
       model <- fixtureModel

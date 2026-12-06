@@ -2,19 +2,19 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module TLSFixture
-  ( Certificate, makeCertificate, withTLS, localTLSSettings
+  ( Certificate, makeCertificate, withTLS, localTLSSettings, localTLSCloseSettings
   ) where
 
-import Control.Exception (bracketOnError, catch, try)
+import Control.Exception (catch, try)
 import Control.Monad (unless)
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.X509.CertificateStore as Store
-import qualified Network.Connection as Connection
 import qualified Network.HTTP.Client as HTTP
-import Network.HTTP.Client.TLS (tlsManagerSettings)
 import Network.Socket
+import qualified Network.Socket as Socket
 import qualified Network.TLS as TLS
 import Network.TLS.Extra.Cipher (ciphersuite_default)
+import Ollama.Native.Client.Transport (transportSettings)
 import System.Exit (ExitCode (ExitSuccess))
 import System.Process (readProcessWithExitCode)
 import Fixture
@@ -58,21 +58,14 @@ withTLS (Certificate credential _) server = withListener $ \socket' -> do
 -- Change only the physical socket and CA store. Hostname checks and SNI keep
 -- using the exact logical host requested by the client.
 localTLSSettings :: Certificate -> Bool -> (String -> IO PortNumber) -> HTTP.ManagerSettings
-localTLSSettings (Certificate _ store) trusted portFor =
-  tlsManagerSettings { HTTP.managerTlsConnection = pure connectLocal }
+localTLSSettings certificate trusted = localTLSCloseSettings certificate trusted Socket.close'
+
+localTLSCloseSettings :: Certificate -> Bool -> (Socket -> IO ())
+  -> (String -> IO PortNumber) -> HTTP.ManagerSettings
+localTLSCloseSettings (Certificate _ store) trusted closeSocket portFor =
+  settings { HTTP.managerTlsConnection = connectLocal <$> HTTP.managerTlsConnection settings }
   where
-    connectLocal _ host port = bracketOnError (socket AF_INET Stream defaultProtocol) close $ \socket' -> do
+    settings = transportSettings (pure (if trusted then store else mempty)) closeSocket
+    connectLocal connect' _ host _ = do
       destination <- portFor host
-      connect socket' (SockAddrInet destination (tupleToHostAddress (127, 0, 0, 1)))
-      context <- Connection.initConnectionContext
-      let params = (TLS.defaultParamsClient host "")
-            { TLS.clientSupported = (TLS.clientSupported (TLS.defaultParamsClient host ""))
-                { TLS.supportedCiphers = ciphersuite_default }
-            , TLS.clientShared = (TLS.clientShared (TLS.defaultParamsClient host ""))
-                { TLS.sharedCAStore = if trusted then store else mempty }
-            }
-          settings = Connection.ConnectionParams host (fromIntegral port)
-            (Just (Connection.TLSSettings params)) Nothing
-      conn <- Connection.connectFromSocket context socket' settings
-      HTTP.makeConnection (Connection.connectionGetChunk conn)
-        (Connection.connectionPut conn) (Connection.connectionClose conn)
+      connect' (Just (tupleToHostAddress (127, 0, 0, 1))) host (fromIntegral destination)
