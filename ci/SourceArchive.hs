@@ -1,0 +1,199 @@
+-- Keep this tooling module and SourceArchiveFixtures.hs in sync across the
+-- Ollama and SEC EDGAR API and client repositories.
+module SourceArchive
+  ( Archive
+  , againstReference
+  , againstSource
+  , fileNames
+  , stageArchive
+  ) where
+
+import qualified Codec.Compression.Zlib.Internal as Zlib
+import Control.Monad (forM_, unless)
+import qualified Data.ByteString as Bytes
+import qualified Data.ByteString.Char8 as Char8
+import Data.Char (digitToInt)
+import Data.List (isSuffixOf, unfoldr)
+import qualified Data.List as List
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import System.Directory (createDirectoryIfMissing, listDirectory)
+import System.FilePath.Posix ((</>), takeDirectory)
+import System.IO (IOMode (ReadMode), withBinaryFile)
+import System.Posix.Files (getSymbolicLinkStatus, isDirectory, isRegularFile)
+
+data Member = Directory | Regular Bytes.ByteString
+
+newtype Archive = Archive (Map.Map FilePath Member)
+
+againstReference :: FilePath -> FilePath -> IO Archive
+againstReference reference candidate = do
+  Archive expected <- readArchive reference
+  actual@(Archive members) <- readArchive candidate
+  checkInventory (Map.keysSet expected) (Map.keysSet members)
+  forM_ (Map.toList expected) $ \(name, wanted) ->
+    case (wanted, Map.lookup name members) of
+      (Directory, Just Directory) -> pure ()
+      (Regular contents, Just (Regular bytes)) -> do
+        require (Bytes.length contents == Bytes.length bytes) ("Archive member size differs: " ++ name)
+        require (contents == bytes) ("Archive contents differ: " ++ name)
+      _ -> fail ("Archive member type differs: " ++ name)
+  pure actual
+
+-- Stack and Cabal can differ in which ancestor directories they record.
+-- Derive the permitted directories from the exact list of package files.
+againstSource :: FilePath -> FilePath -> [FilePath] -> FilePath -> IO Archive
+againstSource root top paths candidate = do
+  actual@(Archive members) <- readArchive candidate
+  let expected = Set.fromList (map (top </>) paths)
+      directories = Set.fromList (concatMap parents (Set.toList expected))
+  checkInventory expected (Set.fromList (fileNames actual))
+  forM_ (Map.toList members) $ \(name, member) ->
+    case member of
+      Directory -> require (Set.member name directories) ("Unexpected archive directory: " ++ name)
+      Regular bytes -> do
+        let source = root </> drop (length top + 1) name
+        status <- getSymbolicLinkStatus source
+        require (isRegularFile status) ("Expected regular source file: " ++ source)
+        contents <- Bytes.readFile source
+        require (contents == bytes) ("Archive contents differ: " ++ name)
+  pure actual
+
+fileNames :: Archive -> [FilePath]
+fileNames (Archive members) = [name | (name, Regular _) <- Map.toList members]
+
+-- The caller owns an empty staging directory. Write the validated bytes
+-- directly so compression, path resolution and metadata are interpreted once.
+stageArchive :: FilePath -> Archive -> IO [FilePath]
+stageArchive destination (Archive members) = do
+  status <- getSymbolicLinkStatus destination
+  require (isDirectory status) ("Expected archive staging directory: " ++ destination)
+  contents <- listDirectory destination
+  require (null contents) ("Expected empty archive staging directory: " ++ destination)
+  forM_ (Map.toList members) $ \(name, member) -> do
+    let path = destination </> name
+    case member of
+      Directory -> createDirectoryIfMissing True path
+      Regular bytes -> do
+        createDirectoryIfMissing True (takeDirectory path)
+        Bytes.writeFile path bytes
+  pure (Map.keys members)
+
+checkInventory :: Set.Set FilePath -> Set.Set FilePath -> IO ()
+checkInventory expected actual = do
+  let extra = Set.difference actual expected
+      missing = Set.difference expected actual
+  require (Set.null extra) ("Unexpected archive paths: " ++ show (Set.toList extra))
+  require (Set.null missing) ("Missing archive paths: " ++ show (Set.toList missing))
+
+readArchive :: FilePath -> IO Archive
+readArchive path = withBinaryFile path ReadMode $ \handle -> do
+  let params = Zlib.defaultDecompressParams {Zlib.decompressAllMembers = True}
+      invalid reason = fail ("Invalid gzip stream: " ++ path ++ ": " ++ reason)
+      collect remaining chunks stream = case stream of
+        Zlib.DecompressInputRequired supply ->
+          Bytes.hGetSome handle (32 * 1024) >>= supply >>= collect remaining chunks
+        Zlib.DecompressOutputAvailable chunk next -> do
+          let size = Bytes.length chunk
+          require (size <= remaining) "Oversized TAR archive"
+          next >>= collect (remaining - size) (chunk : chunks)
+        Zlib.DecompressStreamEnd unused
+          | Bytes.null unused -> pure (Bytes.concat (reverse chunks))
+          | otherwise -> invalid "data after the last gzip member"
+        Zlib.DecompressStreamError err -> invalid (show err)
+  -- Require gzip framing and check every trailer before interpreting tar.
+  bytes <- collect (32 * 1024 * 1024) [] (Zlib.decompressIO Zlib.gzipFormat params)
+  either fail pure (readTar bytes)
+
+readTar :: Bytes.ByteString -> Either String Archive
+readTar = go Map.empty
+  where
+    go members bytes = do
+      let (header, rest) = Bytes.splitAt 512 bytes
+      ensure (Bytes.length header == 512) "Missing or incomplete TAR end marker or header"
+      if zero header
+        then do
+          ensure (Bytes.length rest >= 512 && zero (Bytes.take 512 rest)) "Missing or damaged TAR end marker"
+          ensure (zero rest) "Unexpected data after TAR end marker"
+          ensure (Bytes.length rest `mod` 512 == 0) "Incomplete padding block after TAR end marker"
+          ensure (not (Map.null members)) "Empty TAR archive"
+          forM_ (Map.keys members) $ \name ->
+            forM_ (parents name) $ \parent ->
+              case Map.lookup parent members of
+                Just (Regular _) -> Left ("Regular archive member is a parent path: " ++ parent)
+                _ -> Right ()
+          pure (Archive members)
+        else do
+          let field offset width = Bytes.take width (Bytes.drop offset header)
+              kind = Bytes.index header 156
+              directory = kind == 53
+          ensure (Map.size members < 128) "Too many TAR archive members"
+          claimed <- octal "checksum" (field 148 8)
+          let checksum = Bytes.foldl' (\total byte -> total + fromIntegral byte) (8 * 32)
+                (field 0 148 <> Bytes.drop 156 header)
+          ensure (claimed == checksum) "Invalid TAR header checksum"
+          forM_ [("mode", 100, 8), ("uid", 108, 8), ("gid", 116, 8),
+                 ("mtime", 136, 12)] $ \(label, offset, width) ->
+            validateMetadata label (field offset width)
+          ensure (kind == 0 || kind == 48 || directory) ("Unexpected TAR member typeflag: " ++ show kind)
+          name <- memberPath directory header
+          ensure (Map.notMember name members) ("Duplicate archive path: " ++ name)
+          size <- octal "member size" (field 124 12)
+          ensure (size <= 16 * 1024 * 1024) "Oversized TAR member"
+          ensure (not directory || size == 0) "TAR directory has data"
+          let padded = 512 * ((fromIntegral size + 511) `div` 512)
+              (payload, remaining) = Bytes.splitAt padded rest
+              (contents, padding) = Bytes.splitAt (fromIntegral size) payload
+          ensure (Bytes.length payload == padded) "Truncated TAR member payload"
+          ensure (zero padding) "Nonzero TAR member padding"
+          go (Map.insert name (if directory then Directory else Regular contents) members) remaining
+
+memberPath :: Bool -> Bytes.ByteString -> Either String FilePath
+memberPath directory header = do
+  let field offset width = Char8.unpack (Bytes.take width (Bytes.drop offset header))
+      magic = field 257 8
+  ensure (magic `elem` ["ustar\0\&00", "ustar  \0", replicate 8 '\0']) "Unsupported TAR header format"
+  raw <- terminated (field 0 100)
+  prefix <- if magic == "ustar\0\&00" then terminated (field 345 155) else pure ""
+  let path = if null prefix then raw else prefix ++ "/" ++ raw
+      name = if directory && "/" `isSuffixOf` path then take (length path - 1) path else path
+      components = unfoldr split (Just name)
+  ensure (not (null raw) && all valid components) ("Unsafe archive path: " ++ show path)
+  pure name
+  where
+    terminated field =
+      let (name, padding) = break (== '\0') field
+      in name <$ ensure (all (== '\0') padding) "Nonzero TAR path padding"
+    split Nothing = Nothing
+    split (Just path) = case break (== '/') path of
+      (name, '/' : rest) -> Just (name, Just rest)
+      (name, _) -> Just (name, Nothing)
+    valid part = part `notElem` ["", ".", ".."]
+      && all (\ch -> ch >= ' ' && ch <= '~' && ch `notElem` "\\:") part
+
+octal :: String -> Bytes.ByteString -> Either String Integer
+octal field bytes = do
+  let (digits, padding) = span (\ch -> ch >= '0' && ch <= '7') (dropWhile (== ' ') (Char8.unpack bytes))
+  ensure (not (null digits) && not (null padding) && all (`elem` " \0") padding)
+    ("Invalid TAR octal " ++ field)
+  pure (List.foldl' (\n digit -> n * 8 + toInteger (digitToInt digit)) 0 digits)
+
+-- These header numbers are ignored when staging. Accept blank fields and
+-- GNU base-256 metadata, while validating the ordinary octal representation.
+validateMetadata :: String -> Bytes.ByteString -> Either String ()
+validateMetadata label bytes
+  | Bytes.all (`elem` [0, 32]) bytes = pure ()
+  | Bytes.take 1 bytes `elem` map Bytes.singleton [128, 255] = pure ()
+  | otherwise = () <$ octal label bytes
+
+parents :: FilePath -> [FilePath]
+parents = takeWhile (/= ".") . iterate takeDirectory . takeDirectory
+
+zero :: Bytes.ByteString -> Bool
+zero = Bytes.all (== 0)
+
+ensure :: Bool -> String -> Either String ()
+ensure ok message = unless ok (Left message)
+
+require :: Bool -> String -> IO ()
+require ok message = unless ok (fail message)

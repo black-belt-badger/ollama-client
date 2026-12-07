@@ -2,23 +2,33 @@ module Main (main) where
 
 import Control.Monad (forM_, unless)
 import Data.Char (isSpace)
-import Data.List (isPrefixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.Set as Set
 import System.Directory
-import System.Environment (getArgs, getEnv, lookupEnv)
-import System.FilePath ((</>), takeDirectory)
+import System.Environment (getArgs, getEnv, lookupEnv, setEnv, unsetEnv)
+import System.Exit (ExitCode(..))
+import System.FilePath ((</>), normalise, takeDirectory)
 import System.Posix.Temp (mkdtemp)
-import System.Process (callProcess, readProcess)
+import System.Process (callProcess, readProcess, readProcessWithExitCode)
 
 main :: IO ()
 main = do
+  setEnv "GHC_ENVIRONMENT" "-"
+  mapM_ unsetEnv ["GHC_PACKAGE_PATH", "STACK_YAML"]
   args <- getArgs
+  case args of
+    ["--archive-fixtures"] -> checkArchive "stack.yaml" ["--self-test"]
+    _ -> verifyRelease args
+
+verifyRelease :: [String] -> IO ()
+verifyRelease args = do
   version <- case args of
     [] -> pure "9.10.3"
     [selected] | selected `elem` supported -> pure selected
     _ -> fail ("usage: runghc ci/Verify.hs [GHC version " ++ unwords supported ++ "]")
-  actualCompiler <- trim <$> readProcess "ghc" ["--numeric-version"] ""
-  unless (actualCompiler == version) (fail ("expected GHC " ++ version ++ ", found " ++ actualCompiler))
+  forM_ [("ghc", version), ("stack", "3.11.1"), ("cabal", "3.16.1.0")] $ \(tool, wanted) -> do
+    actual <- trim <$> readProcess tool ["--numeric-version"] ""
+    unless (actual == wanted) (fail ("expected " ++ tool ++ " " ++ wanted ++ ", found " ++ actual))
   revision <- trim <$> readProcess "git" ["rev-parse", "HEAD"] ""
   expected <- lookupEnv "EXPECTED_SHA"
   forM_ expected $ \sha -> do
@@ -27,7 +37,7 @@ main = do
     unless (null dirty) (fail "exact-head verification requires a clean checkout")
   putStrLn ("Verifying Client " ++ revision ++ " with GHC " ++ version)
   let stackPlan = if version == "9.10.3" then "stack.yaml" else "ci/stack/" ++ version ++ ".yaml"
-      stackArgs = ["--stack-yaml", stackPlan, "--system-ghc", "--lock-file", "error-on-write"]
+      stackArgs = ["--stack-yaml", stackPlan, "--system-ghc", "--no-install-ghc", "--lock-file", "error-on-write"]
       stack = callProcess "stack" . (stackArgs ++)
       askStack options = trim <$> readProcess "stack" (stackArgs ++ options) ""
       warnings = ["-Wall", "-Wcompat", "-Werror"]
@@ -37,10 +47,11 @@ main = do
   candidate <- mkdtemp (work </> version ++ "-")
   putStrLn ("Build and archive evidence at " ++ candidate)
 
+  -- Stack can regenerate the Cabal file before the drift check sees it.
   verifyManifest candidate
+  checkArchive stackPlan ["--self-test"]
   callProcess "cabal" ["check"]
-  stack ["build", "--no-test", "--ghc-options=" ++ unwords warnings]
-  stack ["test", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
+  stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
   verifyInventory stackArgs
   snapshotDB <- askStack ["path", "--snapshot-pkg-db"]
   readProcess "ghc-pkg" (packageDBs [snapshotDB] ++ ["describe", "--expand-pkgroot", "ollama-api-0.1.2.0"]) ""
@@ -50,13 +61,20 @@ main = do
   mapM_ (createDirectoryIfMissing True) [stackDir, cabalDir]
   stack ["sdist", "--tar-dir", stackDir]
   callProcess "cabal" ["sdist", "--output-directory=" ++ cabalDir]
+  snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
+  files <- map normalise . lines <$> readProcess "cabal" ["sdist", "--list-only"] ""
+  let inventory = candidate </> "expected-files.txt"
+  writeFile inventory (unlines files)
   forM_ [stackDir, cabalDir] $ \archiveDir ->
-    verifyArchive root archiveDir snapshotDB warnings
+    verifyArchive (checkArchive stackPlan) root archiveDir inventory files snapshotDB snapshotBin warnings
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "ci/stack"]
   putStrLn ("Verified source and both archive consumers at Git revision " ++ revision)
 
 supported :: [String]
 supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
+
+releaseFiles :: [FilePath]
+releaseFiles = ["package.yaml", "LICENSE", "README.md", "CHANGELOG.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"]
 
 verifyManifest :: FilePath -> IO ()
 verifyManifest candidate = do
@@ -71,8 +89,8 @@ verifyManifest candidate = do
   unless (hpackVersion == "hpack version 0.39.6") (fail ("expected Hpack 0.39.6, found " ++ hpackVersion))
   let scratch = candidate </> "manifest"
   createDirectory scratch
-  forM_ ["package.yaml", "README.md", "AGENTS.md", "LICENSE"] (\file -> copyFile file (scratch </> file))
-  forM_ ["src", "test", "examples", "docs", "ci/consumer"] (\dir -> copyTree dir (scratch </> dir))
+  forM_ releaseFiles (\file -> copyFile file (scratch </> file))
+  forM_ ["src", "test", "examples", "manual", "design", "memory", "ci/consumer"] (\dir -> copyTree dir (scratch </> dir))
   withCurrentDirectory scratch $ callProcess hpack ["--force"]
   callProcess "diff" ["-u", "ollama-client.cabal", scratch </> "ollama-client.cabal"]
 
@@ -96,11 +114,17 @@ verifyInventory stackArgs = do
 packageDBs :: [FilePath] -> [String]
 packageDBs dbs = "--no-user-package-db" : map ("--package-db=" ++) dbs
 
-verifyArchive :: FilePath -> FilePath -> FilePath -> [String] -> IO ()
-verifyArchive root archiveDir snapshotDB warnings = do
+checkArchive :: FilePath -> [String] -> IO ()
+checkArchive stackPlan args = callProcess "stack"
+  (["--stack-yaml", stackPlan, "--system-ghc", "--no-install-ghc", "--lock-file", "error-on-write",
+    "exec", "--package", "zlib", "--", "runghc", "-package=zlib", "-ici", "ci/CheckArchive.hs"] ++ args)
+
+verifyArchive :: ([String] -> IO ()) -> FilePath -> FilePath -> FilePath -> [FilePath] -> FilePath -> FilePath -> [String] -> IO ()
+verifyArchive check root archiveDir inventory expected snapshotDB snapshotBin warnings = do
   let package = "ollama-client-0.1.0.0"
-      source = archiveDir </> package
-      archive = source ++ ".tar.gz"
+      staging = archiveDir </> "staged"
+      source = staging </> package
+      archive = archiveDir </> package ++ ".tar.gz"
       installed = archiveDir </> "pkgdb"
       prefix = archiveDir </> "install"
       consumer = archiveDir </> "consumer"
@@ -108,41 +132,63 @@ verifyArchive root archiveDir snapshotDB warnings = do
       -- The pinned API is registered in the locked snapshot. The checkout
       -- Client lives in a separate package DB that is invisible here.
       databases = [snapshotDB, installed]
-  listing <- map (drop (length package + 1)) . lines <$> readProcess "tar" ["-tzf", archive] ""
-  docs <- treeFiles (root </> "docs")
+  docs <- concat <$> mapM (\dir -> map (dir </>) <$> treeFiles (root </> dir)) ["manual", "design", "memory"]
   examples <- treeFiles (root </> "examples")
-  let required = ["package.yaml", "ollama-client.cabal", "README.md", "AGENTS.md", "LICENSE", "ci/consumer/Main.hs", "test/Fixture.hs"]
-        ++ map ("docs" </>) docs ++ map ("examples" </>) examples
-  forM_ required $ \file -> unless (file `elem` listing) (fail (archive ++ " lacks " ++ file))
-  writeFile (archiveDir </> "contents.txt") (unlines listing)
-  callProcess "tar" ["-xzf", archive, "-C", archiveDir]
+  let required = releaseFiles ++ ["ollama-client.cabal", "ci/consumer/Main.hs", "test/Fixture.hs"]
+        ++ docs ++ map ("examples" </>) examples
+  forM_ required $ \file -> unless (file `elem` expected) (fail (archive ++ " lacks " ++ file))
+  check [root, package, inventory, archive, staging]
+  writeFile (archiveDir </> "contents.txt") (unlines expected)
   callProcess "ghc-pkg" ["init", installed]
   withCurrentDirectory source $ do
     manifest <- readFile "ollama-client.cabal"
     unless (all (not . ("executable " `isPrefixOf`)) (lines manifest)) (fail "archive defines an executable")
     writeFile "Setup.hs" "import Distribution.Simple (defaultMain)\nmain :: IO ()\nmain = defaultMain\n"
-    let setup = callProcess "runghc" . (["-package-env=-", "Setup.hs"] ++)
-    setup (["configure", "--disable-tests", "--prefix=" ++ prefix, "--package-db=clear", "--package-db=global"]
-      ++ map ("--package-db=" ++) databases)
-    setup ["build"]
-    setup ["copy"]
-    setup ["register", "--gen-pkg-config=" ++ conf]
+    let setup buildDir command options = callProcess "runghc"
+          (["-package-env=-", "Setup.hs", command, "--builddir=" ++ buildDir] ++ options)
+        testSetup = setup "dist-test"
+        installSetup = setup "dist-install"
+        configure = ["--ghc-options=" ++ unwords warnings,
+                     "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
+                     "--package-db=clear", "--package-db=global"]
+          ++ map ("--package-db=" ++) databases
+    testSetup "configure" ("--enable-tests" : configure)
+    testSetup "build" []
+    testSetup "test" ["--show-details=always", "--test-option=--seed=9124"]
+    installSetup "configure" ("--disable-tests" : configure)
+    installSetup "build" []
+    installSetup "haddock" []
+    installSetup "copy" []
+    installSetup "register" ["--gen-pkg-config=" ++ conf]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
-  modules <- words <$> readProcess "ghc-pkg"
-    (packageDBs databases ++ ["field", package, "exposed-modules", "--simple-output"]) ""
+  let registeredModules field = words <$> readProcess "ghc-pkg"
+        (packageDBs databases ++ ["field", package, field, "--simple-output"]) ""
+  modules <- registeredModules "exposed-modules"
   unless (modules == ["Ollama.Native.Client"]) (fail ("unexpected archive exports " ++ show modules))
+  hidden <- registeredModules "hidden-modules"
 
   createDirectory consumer
   copyTree (source </> "examples") (consumer </> "examples")
   copyFile (source </> "ci/consumer/Main.hs") (consumer </> "Main.hs")
   copyFile (source </> "test/Fixture.hs") (consumer </> "Fixture.hs")
+  let ghcPackages packages =
+        ["-package-env", "-", "-clear-package-db", "-global-package-db", "-hide-all-packages", "-i"]
+        ++ concatMap (\db -> ["-package-db", db]) databases
+        ++ concatMap (\pkg -> ["-package", pkg]) packages
   withCurrentDirectory consumer $ do
-    callProcess "ghc" (warnings ++ ["-threaded", "-package-env", "-", "-clear-package-db", "-global-package-db",
-      "-hide-all-packages"] ++ concatMap (\db -> ["-package-db", db]) databases
-      ++ concatMap (\pkg -> ["-package", pkg])
-        ["base", "ollama-client", "ollama-api", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
-      ++ ["-i", "-i.", "-iexamples", "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
+    callProcess "ghc" (warnings ++ ["-threaded"] ++ ghcPackages
+      ["base", "ollama-client", "ollama-api", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
+      ++ ["-i.", "-iexamples", "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
     callProcess "./consume" []
+    forM_ hidden $ \modName -> do
+      let probe = modName ++ ".hs"
+      writeFile probe ("module Probe where\nimport " ++ modName ++ " ()\n")
+      (code, out, err) <- readProcessWithExitCode "ghc"
+        (ghcPackages ["base", package] ++ ["-fno-code", probe]) ""
+      writeFile (modName ++ ".log") (out ++ err)
+      unless (code /= ExitSuccess && all (`isInfixOf` err) ["hidden module", modName]) $
+        fail ("Expected an installed hidden-module diagnostic for " ++ modName ++ "\n" ++ out ++ err)
+    putStrLn ("Verified " ++ show (length hidden) ++ " hidden imports for " ++ package)
   putStrLn ("Verified and installed " ++ archive)
 
 copyTree :: FilePath -> FilePath -> IO ()
