@@ -16,6 +16,20 @@ One scoped `Client` executes the pinned native API through three typed executors
 
 The inventory suite checks each of the 46 builders at its permitted destinations, a total of 57 builder/destination pairs, plus the local extensions branch of Embed. Its loopback receiver checks the exact method, encoded path and query, media type, payload and credential. Each stream executes in both terminal modes, and the blob upload executes from both sources. HTTPS test connections use a fixture CA and route physical sockets to loopback while preserving the original Host and SNI. The verifier compares the inventory against the exports of the installed API pin.
 
+## Package boundary
+
+The main Cabal library lists its public façade, `Ollama.Native.Client`, in
+`exposed-modules`. Configuration, runtime, streaming, transport and upload
+implementation are hidden library modules. Hspec compiles the library sources
+in its own component so its loopback fixtures can inject a trust store,
+connection routing and cleanup behavior at the existing private seams.
+
+Reusable examples under `examples/` import the public façade. Executable
+entry points belong to example or verification tooling. This package ships a
+library, and the verifier builds the example driver against each installed
+archive. It also checks that a downstream module cannot import the hidden
+implementation.
+
 ## Resource ownership
 
 Admission and aggregate staging reservations are atomic. Scope exit removes the manager and credential sources from admission immediately. Admitted calls retain their own reference until they finish release. A cancelled closer leaves those calls responsible for their resources. The manager disables idle connections and reused-connection retries, and both proxy policies are direct. Requests disable redirections and cookie handling.
@@ -33,5 +47,5 @@ An upload's source and configured quotas are checked before dispatch. A snapshot
 - [Public signatures and inventory](https://github.com/black-belt-badger/ollama-client/issues/5)
 - [Streaming decisions](https://github.com/black-belt-badger/ollama-client/issues/6) and [upload decisions](https://github.com/black-belt-badger/ollama-client/issues/7)
 - [Reconciled design](https://github.com/black-belt-badger/ollama-client/issues/8) and [compiler matrix](https://github.com/black-belt-badger/ollama-client/issues/21)
-- Earlier planning on the API repository retains the [signature](https://github.com/black-belt-badger/ollama-api/issues/30), [transport](https://github.com/black-belt-badger/ollama-api/issues/31), [upload ownership](https://github.com/black-belt-badger/ollama-api/issues/32) and [package acceptance](https://github.com/black-belt-badger/ollama-api/issues/33) discussions.
-- [Pinned API source](https://github.com/black-belt-badger/ollama-api/tree/5e151d271fd0251f53ce497c2bef23dd9cc4680e) and [paired release decision](https://github.com/black-belt-badger/ollama-api/issues/25)
+- The earlier [signature](https://github.com/black-belt-badger/ollama-client/issues/1), [transport](https://github.com/black-belt-badger/ollama-client/issues/2), [upload ownership](https://github.com/black-belt-badger/ollama-client/issues/3) and [package acceptance](https://github.com/black-belt-badger/ollama-client/issues/4) discussions moved here from the API repository.
+- [Pinned API source](https://github.com/black-belt-badger/ollama-api/tree/a5ed1fa4aa6db88f7b867a18e38bfe266236d035) and [paired release decision](https://github.com/black-belt-badger/ollama-api/issues/25)

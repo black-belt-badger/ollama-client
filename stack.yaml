@@ -5,4 +5,4 @@ packages:
   - .
 extra-deps:
   - git: https://github.com/black-belt-badger/ollama-api.git
-    commit: 5e151d271fd0251f53ce497c2bef23dd9cc4680e
+    commit: a5ed1fa4aa6db88f7b867a18e38bfe266236d035

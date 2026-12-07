@@ -1,0 +1,44 @@
+# Ollama Client user manual
+
+## Ask a local model
+
+Choose a model already available on your local Ollama server. The library uses numeric IPv4 loopback on port 11434 by default.
+
+```haskell
+{-# LANGUAGE OverloadedStrings #-}
+import qualified Ollama.Native.Client as Client
+import Ollama.Native.Contracts
+import Ollama.Native.Operations
+
+main :: IO ()
+main = case mkModel "your-local-model" of
+  Nothing -> fail "Invalid model name"
+  Just model -> do
+    let input = chatInput model [userMessage "Say hello"] defaultChatOptions
+    answer <- Client.withClient Client.localConfig $ \client ->
+      Client.runSingle client (prepareChat ConfiguredServer input)
+    print (fmap (chatContent . finalMessage) answer)
+```
+
+The [guide examples](../examples/OllamaExamples.hs) include this request, typed failure handling, both streaming modes, early Stop, public catalog, explicit bearer sources, adjusted limits and both upload sources. The offline suite and the installed archive consumers compile the same module. `Ollama.Native.Client` is the package's public module. If you imported the empty `Ollama.Client` module from a bootstrap checkout, update the import.
+
+The [package boundary](../design/architecture.md#package-boundary) describes which components can use the offline transport fixtures.
+
+## Choose a destination and executor
+
+| Prepared type | Client executor | Result |
+| --- | --- | --- |
+| `PreparedSingle a` | `runSingle` | The typed value selected by the actual response status |
+| `PreparedStream part final` | `runStream` | Progress callbacks followed by a returned terminal value or `Stopped` |
+| `PreparedStream part final` | `runStreamWithTerminal` | Progress callbacks followed by one terminal handler or `Stopped` |
+| `PreparedUpload a` | `runUpload` | A typed result after verifying and sending `Bytes` or `Snapshot` |
+
+A stream's terminal value can carry a final delta. With `runStream`, consume it from `Completed final`. With `runStreamWithTerminal`, consume it in the handler and return any receipt you want. Progress runs serially. Returning `Stop` releases the response without another callback or read. The server may continue processing.
+
+`mkServerOrigin` validates HTTPS origins and credential-free HTTP on `127.0.0.1` and `[::1]`. `setServer` installs the configured origin, its optional bearer source and the server-account policy together. The server-account opt-in lets that server use its own signed-in account. `setCloudBearer` configures authorization for direct authenticated operations at `https://ollama.com`. Public cloud catalog operations skip credential lookup. The library uses system certificate trust and verifies hostnames.
+
+`withClient` admits concurrent invocations up to a configurable limit. At capacity, a new call fails promptly. On scope exit it closes admission and waits for admitted calls to release their resources. Escaped handles return `ClientClosed`. Each request releases its connection and runs at most once. Cancellation from the caller propagates after cleanup.
+
+Match on `failure`, `failurePhase` and `remoteOutcome` for redacted errors. `Unknown` means transport may have submitted the request before a conclusive response. `ReceivedStatus` carries a known status independently of decoding. Application effects can also outlive an interrupted stream callback.
+
+`setLimits` validates a record based on `defaultLimits`. Defaults are 32 concurrent calls, 30 minutes per invocation, 120 seconds through headers, and 120 seconds per idle body read. Accepted single bodies are limited to 32 MiB and individual stream records to 8 MiB. Uploads and aggregate staging are limited independently to 1 GiB and 2 GiB. Uploads verify SHA-256 before dispatch. File uploads stage through one private open object on POSIX and unlink it before copying.
