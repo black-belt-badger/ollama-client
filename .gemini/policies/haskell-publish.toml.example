@@ -1,0 +1,6 @@
+# Workspace policy loading is currently disabled. This is a format example.
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "cabal upload"
+decision = "ask_user"
+priority = 100

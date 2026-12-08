@@ -21,8 +21,9 @@ tested-with:
     GHC == 9.2.8, GHC == 9.4.8, GHC == 9.6.7, GHC == 9.8.4, GHC == 9.10.3, GHC == 9.12.4
 extra-source-files:
     package.yaml
-    ci/consumer/Main.hs
+    packaging/consumer/Main.hs
 extra-doc-files:
+    LICENSE
     README.md
     CHANGELOG.md
     CONTRIBUTING.md
@@ -31,11 +32,22 @@ extra-doc-files:
     CLAUDE.md
     GEMINI.md
     .github/copilot-instructions.md
-    design/architecture.md
-    manual/README.md
-    manual/README.html
-    memory/release-state.md
+    .agents/HARNESS.md
+    .agents/past.md
+    .agents/present.md
+    docs/agents.md
+    docs/README.md
+    docs/developer/architecture/README.md
+    docs/developer/requirements/future.md
+    docs/developer/requirements/scrapbook.md
+    docs/user/cookbook.md
+    docs/user/public-client-guide.md
+    docs/user/README.md
+    docs/user/cookbook.html
+    docs/user/public-client-guide.html
+    docs/user/README.html
     examples/OllamaExamples.hs
+    examples/local-chat/Main.hs
 
 source-repository head
   type: git

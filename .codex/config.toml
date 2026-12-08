@@ -1,0 +1,2 @@
+# Project settings for trusted Codex sessions.
+# Add [mcp_servers.<name>] tables when the project needs an MCP server.

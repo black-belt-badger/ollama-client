@@ -1,0 +1,6 @@
+description = "Identify the checks appropriate for a Haskell change."
+prompt = """
+Inspect the repository's build files and CI configuration. Identify the affected components and give the commands to verify them. Use the repository's pinned toolchain and explain how to handle any generated package manifests. Leave files unchanged.
+
+Scope from the user: {{args}}
+"""

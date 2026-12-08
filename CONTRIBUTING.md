@@ -1,155 +1,119 @@
 # Contributing to ollama-client
 
-Use a focused pull request. Link the owning issue, state the observable
-change and discuss substantial public API changes before implementation.
-For private reporting, use the [security policy](SECURITY.md).
+Use a focused pull request. Link the owning issue, state the observable change
+and discuss substantial public API changes before implementation. For private
+reporting, use the [security policy](SECURITY.md).
 
 ## Find the relevant material
 
-- Start with the issue's acceptance criteria and the
-  [scope and operation inventory](design/architecture.md).
-- Use the [user manual](manual/README.md), [offline Chat example](manual/README.md#run-chat-offline)
-  and [shared example source](examples/OllamaExamples.hs) for downstream usage.
-- Run [local verification](#local-verification) or
-  [reproduce a CI job](#reproduce-a-ci-job) to check a change.
-- Use the [release state](memory/release-state.md) to trace integrated
-  revisions and release decisions. Reader-facing documentation work is
-  tracked in [Client #37](https://github.com/black-belt-badger/ollama-client/issues/37).
+- Read the [documentation index](docs/README.md), [present requirements](.agents/present.md)
+  and [scope and operation inventory](docs/developer/architecture/README.md).
+- Start with the issue's acceptance criteria. [Client #36](https://github.com/black-belt-badger/ollama-client/issues/36)
+  owns the contributor and layout parity work, including the reader journey
+  from [Client #37](https://github.com/black-belt-badger/ollama-client/issues/37).
+- For downstream use, follow the [user manual](docs/user/README.md) and
+  [runnable examples](examples/OllamaExamples.hs).
 
 ## Assistant setup
 
-Start the assistant from the checkout root and check that it loads the
-repository guidance. Codex reads [AGENTS.md](AGENTS.md) directly. Claude
-Code and Gemini CLI import it through [CLAUDE.md](CLAUDE.md) and
-[GEMINI.md](GEMINI.md). GitHub Copilot's
-[repository instructions](.github/copilot-instructions.md) direct it to
-the same file. If your client needs an explicit entry point, ask it to
-read `AGENTS.md`.
+Start the assistant in the checkout root. [AGENTS.md](AGENTS.md) is the common
+entry point. [Claude Code](CLAUDE.md) and [Gemini CLI](GEMINI.md) import it,
+and [GitHub Copilot](.github/copilot-instructions.md) points to it. Follow the
+[shared harness](.agents/HARNESS.md) for project state and verification. In
+a Git checkout, open `.agents/README.md` for tool-specific configuration and
+discovery walkthroughs.
 
-The shared file and native entry points follow Areion revision
-`5c47b55ba1b08d2917bcfafefbb29d4fe68cacda` as adopted in
-[Ollama API PR #62](https://github.com/black-belt-badger/ollama-api/pull/62),
-merged at `a6d604dc2dba265c744d594067fdaa90f98cb623`. Keep shared
-guidance in `AGENTS.md` and this workflow. Configure tools and permissions
-with your assistant's native settings. All build and verification
-commands run directly in a shell.
-
-## Reconcile project state
-
-1. Select the owning issue and pin the integration revision. Read the
-   issue, merged PRs and their verification records.
-2. Record planned work from the issue, integrated work from revisions on
-   `main` and published behavior from the artifact on its stated channel.
-   Date live observations and record pending decisions and evidence gaps.
-3. Preview each discrepancy with its sources and proposed correction
-   before proposing tracker changes to the maintainers. See the
-   [release reconciliation preview](memory/release-state.md#reconciliation-preview).
+The setup follows [Ollama API at `c1cb4a9`](https://github.com/black-belt-badger/ollama-api/tree/c1cb4a9c6287ba3976c48261fe85cd6bf2853857),
+which adopted the Areion provider layout. The source archive includes the
+shared rules entry point and contributor guidance. Native provider settings,
+profiles, hooks, and verification tooling are available from the Git checkout.
 
 ## Local verification
 
-From the root of a Git checkout on Linux, put GHC 9.10.3 and its Haddock,
-Stack 3.11.1, cabal-install 3.16.1.0 and Hpack 0.39.6 on `PATH`.
-Install Git, diff, GNU gzip, OpenSSL, Python 3.9 or newer with venv and pip,
-zlib development headers and the native tools required by your GHC
-bindist. The first run may download
-dependencies from the checked-in Stack lock. Use a writable checkout
-with enough space for two independent archive builds.
+From the root of a Git checkout on Linux, put GHC and Haddock 9.10.3, Stack
+3.11.1, cabal-install 3.16.1.0 and Hpack 0.39.6 on `PATH`. Install Git, Bash,
+GNU coreutils, diff, GNU gzip, OpenSSL, zlib development headers and ICU's
+`uconv` (`icu-devtools` on Debian or Ubuntu). The first run may download
+dependencies from the checked-in Stack locks. Allow space for two archive
+builds in the checkout.
 
 ```sh
-python3 -m venv .stack-work/docs-tools
-.stack-work/docs-tools/bin/python3 -m pip install --require-hashes -r ci/manual-requirements.txt
-export PATH="$PWD/.stack-work/docs-tools/bin:$PATH"
-runghc ci/Verify.hs
+./tools/verify-release
 ```
 
-The verifier checks contributor links in the checkout, checks Hpack
-regeneration before Stack loads the project, and runs the seeded offline
-suite. Both source archives must pass gzip and TAR validation and match
-the Cabal source inventory and checkout file bytes. The verifier then
-checks the links and assistant entry points in each extracted tree,
-builds the tests and Haddock, and runs the shipped examples against a
-separately installed Client and the locked API unit. It checks the rendered
-manual and links from Haddock in the checkout and both archive builds.
-After editing the [user manual](manual/README.md), regenerate its HTML
-with `python3 ci/RenderManual.py` using the pinned environment above.
+The verifier checks both Hpack manifests before Stack loads the respective
+projects. It runs seeded offline tests, verifies the API builder inventory
+against the locked API unit, and checks checkout links and rendered Haddock.
+It stages fresh Cabal and Stack `sdist` archives after checking gzip and TAR
+integrity, the Cabal inventory and checkout file bytes. For each extraction,
+it checks shipped links, builds and tests Client, installs the library and
+Haddock, and compiles and runs the independent example consumer with the
+locked API. It compiles the live recipe and exercises negative probes for
+installed hidden modules.
 
-Run `runghc ci/Verify.hs --archive-fixtures` for the archive regression
-cases or `runghc ci/CheckContributorDocs.hs --self-test` for the contributor
-link fixtures. The library carries its own archive checker and fixtures.
-Replay the archive fixtures in the Ollama and SEC EDGAR API and Client
-repositories when changing the shared archive code.
+Edit the user guides in Markdown and regenerate their browser pages with
+`./tools/verify-release --render-guides`. Include the generated HTML in the patch.
+The verifier checks it against the Markdown and follows the installed Haddock
+links over loopback HTTP through the guide sections and example source.
 
-Change `package.yaml` before regenerating `ollama-client.cabal` with
-`hpack --force`. Include both files in the patch. When changing the API
-revision, update all six Stack plans and their lockfiles and rerun verification.
-Preserve the prepared request and response rules from `ollama-api`.
-Exercise changes to observable behavior through `Ollama.Native.Client`
-and share runnable examples with the offline suite. Use bounded
-QuickCheck properties and synthetic fixtures. Tests use loopback and
-short-lived certificates. Keep secrets and live Ollama calls out of tests
-and logs, and keep model selection, tool execution and application policy
-in the caller.
+Use `./tools/verify-release --archive-fixtures` to run the archive regression
+cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories
+when changing the shared archive code.
+
+Edit the appropriate `package.yaml` and regenerate both descriptors with
+Hpack 0.39.6 as needed.
+
+```sh
+hpack --force
+hpack --force tools
+```
+
+When changing the API revision, update all six library plans and their locks.
+Exercise observable behavior through `Ollama.Native.Client` and share runnable
+examples with the offline suite. Use bounded QuickCheck properties, loopback
+and short-lived fixture certificates. Keep secrets and live Ollama calls out
+of tests and logs. Model selection, tool execution and application policy
+belong to callers.
 
 ## Reproduce a CI job
 
 CI on Ubuntu 24.04 runs six locked plans on the exact PR head and GitHub's
-proposed merge commit. Push jobs verify the triggering commit. From a
-clean checkout of the job's SHA, put the matching GHC and Haddock on
-`PATH` and pass their version to the verifier.
+proposed merge commit. Push jobs verify the triggering commit. From a clean
+checkout of the job's SHA, put the matrix GHC and its Haddock on `PATH`. If
+it differs from 9.10.3, set `OLLAMA_VERIFY_TOOLS_GHC_BIN` to the directory
+containing the maintainer GHC 9.10.3 executables. For example, with GHC 9.4.8
+on `PATH`:
 
 ```sh
-EXPECTED_SHA="$(git rev-parse HEAD)" runghc ci/Verify.hs 9.4.8
+OLLAMA_VERIFY_TOOLS_GHC_BIN=/path/to/ghc-9.10.3/bin \
+  EXPECTED_SHA="$(git rev-parse HEAD)" ./tools/verify-release 9.4.8
 ```
 
-The default plan uses GHC 9.10.3. The other plans under `ci/stack/` cover
-GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4 and 9.12.4. Release evidence here covers Linux.
+The default plan uses GHC 9.10.3. The other plans under `packaging/stack/`
+cover GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4 and 9.12.4. All plans keep the same API
+source revision. CI covers Linux.
 
-## Review the packaged library
+## Review a source archive
 
-From a clean checkout, run the verifier with `EXPECTED_SHA` set as above.
-Its evidence directory under `.stack-work/verification/` contains both
-archives, member lists, staged sources, installed databases and compiled
-consumers. It records the Client revision, Stack's resolved dependency
-sources and the API's GHC registration. Compare the SHA-256 of any
-submitted archive with the corresponding verified file before citing
-the results. Inspect the archive metadata and follow the contributor
-links starting at the extracted `README.md`. A source distribution
-includes the examples and instructions. Follow the
-[offline Chat quickstart](manual/README.md#run-chat-offline) from each
-extraction with the matching API archive. Run the full verifier from the
-Git checkout.
-
-In each archive's `consumer` directory, `./consume` should print
-`Installed Client archive examples passed`. Its source and example modules
-come from that archive alone. Find the API Git commit in the
-`ollama-api` entry in `stack-dependencies.json` and the selected unit
-in `ollama-api.conf`. Compare that input with the release decision when
-reviewing release candidates. From the candidate checkout,
-build the review Haddock in a separate work directory with source
-listings disabled. This keeps local build paths out of the library
-HTML. With the default compiler plan, run:
+Hackage accepts one source archive per package version. Use the Cabal
+archive as the candidate and keep the Stack archive as a second
+distribution check. To check a specific Cabal candidate against its clean
+source checkout:
 
 ```sh
-(
-  set -eu
-  mkdir -p .stack-work
-  review_work="$(mktemp -d .stack-work/review-docs.XXXXXX)"
-  stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write \
-    --work-dir "$review_work" haddock --no-haddock-deps \
-    --no-haddock-hyperlink-source ollama-client:lib
-  docs="$(stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write \
-    --work-dir "$review_work" --haddock --no-haddock-deps --no-haddock-hyperlink-source \
-    path --local-doc-root)/ollama-client-0.1.0.0"
-  test -f "$docs/index.html"
-  printf '%s\n' "$docs/index.html"
-)
+EXPECTED_SHA="$(git rev-parse HEAD)" ./tools/verify-release --candidate /path/to/ollama-client-0.1.0.0.tar.gz
 ```
 
-For another supported compiler, use the same `ci/stack/` plan for both
-commands. Open the printed `index.html` for the library reference.
+The evidence directory under `.stack-work/verification/` contains the checked
+revision, dependency sources, selected API registration, both archives,
+staged trees, installed package databases and compiled consumers. In each
+archive directory, open `install/haddock/index.html` and follow the Client
+module to the shipped guides and examples. Run `consumer/consume` there to
+exercise the installed examples. Use the [archive Chat quickstart](docs/user/public-client-guide.md#run-chat-offline)
+with the matching API archive to replay the reader command.
 
-Record both tested revisions, the compiler plan, archive producers and
-SHA-256 digests, results and remaining gaps in the PR. Review the head
-and proposed merge on all six compilers. See
+Record the tested revisions, commands, results, remaining gaps and archive
+SHA-256 digests in the PR. Compare the candidate digest before citing the
+results. [Present](.agents/present.md) records the current release state.
 [Ollama API #25](https://github.com/black-belt-badger/ollama-api/issues/25)
-for release inputs and approvals for tags and uploads.
+owns version selection, paired candidate inputs and approval for publication.

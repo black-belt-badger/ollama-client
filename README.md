@@ -4,22 +4,15 @@ Execute native Ollama operations from Haskell. The [ollama-api](https://github.c
 package prepares requests and decodes replies. This library supplies scoped
 HTTP and TLS, credential routing, streamed callbacks and verified blob uploads.
 
-## Run Chat offline
+- [User manual](docs/user/README.md)
+- [Run Chat offline](docs/user/public-client-guide.md#run-chat-offline) from a checkout or source archive.
+- [Configure a live server](docs/user/public-client-guide.md#configure-a-live-server), [stream an answer](docs/user/cookbook.md#stream-an-answer) and [handle typed failures](docs/user/cookbook.md#handle-typed-failures).
+- [Documentation index](docs/README.md) and [contributor workflow](CONTRIBUTING.md).
 
-Start with the [offline Chat quickstart](manual/README.md#run-chat-offline)
-in a Git checkout or an unpacked source archive. Continue in the same guide
-to [configure a live server](manual/README.md#configure-a-live-server),
-[stream an answer](manual/README.md#stream-an-answer), and
-[handle typed failures](manual/README.md#handle-typed-failures).
-See [Select packages](manual/README.md#select-packages) when adding the
-Client to an application.
+## Verified compiler compatibility
 
-Contributors use AI-assisted software engineering (AI4SE) to help implement
-and review scoped changes. Humans and assistants use the same commands and
-report their verification results in the pull request. The
-[contributor workflow](CONTRIBUTING.md) covers assistant setup, tool versions,
-[local verification](CONTRIBUTING.md#local-verification) and archive review.
+Client CI covers Linux with locked Stack plans for GHC 9.2.8, 9.4.8, 9.6.7,
+9.8.4, 9.10.3 and 9.12.4. The default development plan uses GHC 9.10.3.
+See [present](.agents/present.md) for the tested baseline and release status.
 
-[Client design and operation inventory](design/architecture.md) ·
-[Release state](memory/release-state.md) · [Development changelog](CHANGELOG.md) ·
-[Security reporting](SECURITY.md) · [MIT licence](LICENSE)
+[Development changelog](CHANGELOG.md) · [Security reporting](SECURITY.md) · [MIT licence](LICENSE)

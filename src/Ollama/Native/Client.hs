@@ -1,13 +1,20 @@
 -- | Scoped HTTP execution for the public pure Ollama API. Prepare an operation
 -- with @Ollama.Native.Operations@, then choose the corresponding executor.
 --
--- Start with the <manual/README.html#run-chat-offline offline Chat quickstart>.
--- To send the same request to Ollama, see
--- <manual/README.html#configure-a-live-server live configuration> and 'withClient'.
--- For incremental replies, see <manual/README.html#stream-an-answer streaming>
--- and 'runStream' or 'runStreamWithTerminal'. Use
--- <manual/README.html#handle-typed-failures the typed failure guide> to interpret
--- t'ClientError', including what the client knows about the remote outcome.
+-- Start from the <docs/user/README.html user manual> or follow the
+-- <docs/user/public-client-guide.html#run-chat-offline offline Chat walkthrough>. The recipe
+-- prepares a request with @prepareChat@ and executes it with 'runSingle'.
+-- To execute the same request against Ollama,
+-- <docs/user/public-client-guide.html#configure-a-live-server configure a live server>
+-- with 'setServer' and open a 'withClient' scope. See the shipped
+-- <examples/local-chat/Main.hs local executable> and
+-- <examples/OllamaExamples.hs shared recipes>.
+--
+-- Learn to <docs/user/cookbook.html#stream-an-answer stream an answer> with
+-- 'runStream' or 'runStreamWithTerminal' and
+-- <docs/user/cookbook.html#handle-typed-failures handle typed failures>. Use
+-- t'ClientError' to tell an unsent operation from an uncertain or confirmed
+-- outcome.
 module Ollama.Native.Client
   ( Client
   , ClientConfig

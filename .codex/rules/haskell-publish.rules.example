@@ -1,0 +1,5 @@
+# Ask before running Cabal upload outside the sandbox.
+prefix_rule(
+    pattern = ["cabal", "upload"],
+    decision = "prompt",
+    justification = "Uploading a package can publish a release.",
