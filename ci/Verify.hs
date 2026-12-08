@@ -56,11 +56,14 @@ verifyRelease args = do
   let checkDocs directory = verifyDocs directory (releaseFiles ++ docs)
   callProcess "runghc" ["ci/CheckContributorDocs.hs", "--self-test"]
   checkDocs root
+  callProcess "python3" ["ci/RenderManual.py", "--check"]
   -- Stack can regenerate the Cabal file before the drift check sees it.
   verifyManifest candidate
   checkArchive stackPlan ["--self-test"]
   callProcess "cabal" ["check"]
   stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
+  docRoot <- askStack ["--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "path", "--local-doc-root"]
+  checkHaddock root (docRoot </> "ollama-client-0.1.0.0")
   verifyInventory stackArgs
   readProcess "stack" (stackArgs ++ ["ls", "dependencies", "json"]) ""
     >>= writeFile (candidate </> "stack-dependencies.json")
@@ -101,6 +104,9 @@ docDirs = ["manual", "design", "memory"]
 verifyDocs :: FilePath -> [FilePath] -> IO ()
 verifyDocs root files = callProcess "runghc"
   ("ci/CheckContributorDocs.hs" : root : filter ((== ".md") . takeExtension) files)
+
+checkHaddock :: FilePath -> FilePath -> IO ()
+checkHaddock root docs = callProcess "python3" [root </> "ci/RenderManual.py", "--check-haddock", docs]
 
 verifyManifest :: FilePath -> IO ()
 verifyManifest candidate = do
@@ -162,6 +168,7 @@ verifyArchive check checkDocs root archiveDir inventory snapshotDB snapshotBin a
       archive = archiveDir </> package ++ ".tar.gz"
       installed = archiveDir </> "pkgdb"
       prefix = archiveDir </> "install"
+      html = prefix </> "haddock"
       consumer = archiveDir </> "consumer"
       conf = archiveDir </> "ollama-client.conf"
       -- The pinned API is registered in the locked snapshot. The checkout
@@ -187,11 +194,12 @@ verifyArchive check checkDocs root archiveDir inventory snapshotDB snapshotBin a
     testSetup "configure" ("--enable-tests" : configure)
     testSetup "build" []
     testSetup "test" ["--show-details=always", "--test-option=--seed=9124"]
-    installSetup "configure" ("--disable-tests" : configure)
+    installSetup "configure" (["--disable-tests", "--htmldir=" ++ html] ++ configure)
     installSetup "build" []
     installSetup "haddock" []
     installSetup "copy" []
     installSetup "register" ["--gen-pkg-config=" ++ conf]
+  checkHaddock root html
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
   clientUnit <- packageUnit databases package
   let registeredField field = words <$> readProcess "ghc-pkg"

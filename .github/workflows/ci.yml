@@ -47,6 +47,11 @@ jobs:
         with:
           path: ~/.stack/snapshots
           key: stack-snapshots-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'ci/stack/*.yaml', 'ci/stack/*.yaml.lock') }}
+      - name: Install pinned manual renderer
+        run: |
+          python3 -m venv "$RUNNER_TEMP/client-docs"
+          "$RUNNER_TEMP/client-docs/bin/python3" -m pip install --require-hashes -r ci/manual-requirements.txt
+          printf '%s\n' "$RUNNER_TEMP/client-docs/bin" >> "$GITHUB_PATH"
       - name: Verify source package and archive consumers
         env:
           EXPECTED_SHA: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}

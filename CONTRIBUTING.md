@@ -8,7 +8,7 @@ For private reporting, use the [security policy](SECURITY.md).
 
 - Start with the issue's acceptance criteria and the
   [scope and operation inventory](design/architecture.md).
-- Use the [user manual](manual/README.md), [offline Chat example](README.md#run-chat-offline)
+- Use the [user manual](manual/README.md), [offline Chat example](manual/README.md#run-chat-offline)
   and [shared example source](examples/OllamaExamples.hs) for downstream usage.
 - Run [local verification](#local-verification) or
   [reproduce a CI job](#reproduce-a-ci-job) to check a change.
@@ -47,14 +47,18 @@ commands run directly in a shell.
 
 ## Local verification
 
-From the root of a Git checkout on Linux, put GHC and Haddock 9.10.3,
+From the root of a Git checkout on Linux, put GHC 9.10.3 and its Haddock,
 Stack 3.11.1, cabal-install 3.16.1.0 and Hpack 0.39.6 on `PATH`.
-Install Git, diff, GNU gzip, OpenSSL, zlib development headers and the
-native tools required by your GHC bindist. The first run may download
+Install Git, diff, GNU gzip, OpenSSL, Python 3.9 or newer with venv and pip,
+zlib development headers and the native tools required by your GHC
+bindist. The first run may download
 dependencies from the checked-in Stack lock. Use a writable checkout
 with enough space for two independent archive builds.
 
 ```sh
+python3 -m venv .stack-work/docs-tools
+.stack-work/docs-tools/bin/python3 -m pip install --require-hashes -r ci/manual-requirements.txt
+export PATH="$PWD/.stack-work/docs-tools/bin:$PATH"
 runghc ci/Verify.hs
 ```
 
@@ -64,7 +68,10 @@ suite. Both source archives must pass gzip and TAR validation and match
 the Cabal source inventory and checkout file bytes. The verifier then
 checks the links and assistant entry points in each extracted tree,
 builds the tests and Haddock, and runs the shipped examples against a
-separately installed Client and the locked API unit.
+separately installed Client and the locked API unit. It checks the rendered
+manual and links from Haddock in the checkout and both archive builds.
+After editing the [user manual](manual/README.md), regenerate its HTML
+with `python3 ci/RenderManual.py` using the pinned environment above.
 
 Run `runghc ci/Verify.hs --archive-fixtures` for the archive regression
 cases or `runghc ci/CheckContributorDocs.hs --self-test` for the contributor
@@ -107,8 +114,10 @@ sources and the API's GHC registration. Compare the SHA-256 of any
 submitted archive with the corresponding verified file before citing
 the results. Inspect the archive metadata and follow the contributor
 links starting at the extracted `README.md`. A source distribution
-includes the examples and instructions. Run the full verifier and the
-Stack quick check from a matching Git checkout.
+includes the examples and instructions. Follow the
+[offline Chat quickstart](manual/README.md#run-chat-offline) from each
+extraction with the matching API archive. Run the full verifier from the
+Git checkout.
 
 In each archive's `consumer` directory, `./consume` should print
 `Installed Client archive examples passed`. Its source and example modules
