@@ -29,9 +29,12 @@ extra-doc-files:
     CONTRIBUTING.md
     SECURITY.md
     AGENTS.md
+    CLAUDE.md
+    GEMINI.md
+    .github/copilot-instructions.md
     design/architecture.md
     manual/README.md
-    memory/agent-guide.md
+    memory/release-state.md
 
 source-repository head
   type: git
