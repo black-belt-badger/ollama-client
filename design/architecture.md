@@ -1,6 +1,10 @@
 # Client design
 
-One scoped `Client` executes the pinned native API through three typed executors. The pure package supplies the request head, encoded payload and status-selected interpreter. The Client manages HTTP and TLS, permissions, deadlines and cleanup.
+One scoped `Client` executes the pinned native API through four public
+executor functions for single, streaming and upload operations. The pure
+package supplies the request head, encoded payload and status-selected
+interpreter. The Client manages HTTP and TLS, permissions, deadlines and
+cleanup.
 
 | Prepared operation | Configured-server identity | Cloud identity | Builders (prefix each with `prepare`) |
 | --- | --- | --- | --- |
@@ -24,11 +28,11 @@ implementation are hidden library modules. Hspec compiles the library sources
 in its own component so its loopback fixtures can inject a trust store,
 connection routing and cleanup behavior at the existing private seams.
 
-Reusable examples under `examples/` import the public façade. Executable
-entry points belong to example or verification tooling. This package ships a
-library, and the verifier builds the example driver against each installed
-archive. It also checks that a downstream module cannot import the hidden
-implementation.
+The [user manual](../manual/README.md) leads readers through examples that
+import the public façade. Executable entry points belong to example or
+verification tooling. This package ships a library, and the verifier
+builds the example driver against each installed archive. It also checks
+that a downstream module cannot import the hidden implementation.
 
 ## Resource ownership
 
@@ -48,4 +52,4 @@ An upload's source and configured quotas are checked before dispatch. A snapshot
 - [Streaming decisions](https://github.com/black-belt-badger/ollama-client/issues/6) and [upload decisions](https://github.com/black-belt-badger/ollama-client/issues/7)
 - [Reconciled design](https://github.com/black-belt-badger/ollama-client/issues/8) and [compiler matrix](https://github.com/black-belt-badger/ollama-client/issues/21)
 - The earlier [signature](https://github.com/black-belt-badger/ollama-client/issues/1), [transport](https://github.com/black-belt-badger/ollama-client/issues/2), [upload ownership](https://github.com/black-belt-badger/ollama-client/issues/3) and [package acceptance](https://github.com/black-belt-badger/ollama-client/issues/4) discussions moved here from the API repository.
-- [Pinned API source](https://github.com/black-belt-badger/ollama-api/tree/a5ed1fa4aa6db88f7b867a18e38bfe266236d035) and [paired release decision](https://github.com/black-belt-badger/ollama-api/issues/25)
+- [Release state and verification inputs](../memory/release-state.md)

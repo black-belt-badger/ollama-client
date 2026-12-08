@@ -23,10 +23,11 @@ extra-doc-files:
   - .github/copilot-instructions.md
   - design/*.md
   - manual/*.md
+  - manual/*.html
   - memory/*.md
+  - examples/*.hs
 extra-source-files:
   - package.yaml
-  - examples/*.hs
   - ci/consumer/Main.hs
 dependencies:
   - base >= 4.16.4 && < 4.22

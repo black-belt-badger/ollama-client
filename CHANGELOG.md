@@ -11,6 +11,8 @@ These entries describe development before the first Hackage publication.
   consumers.
 - Organized the user manual, architecture and contributor guidance, and
   verified that both source archives include the relocated documents.
+- Linked README and Haddock readers to the offline Chat quickstart and to
+  live configuration, streaming and typed failure examples.
 
 ## 0.1.0.0
 

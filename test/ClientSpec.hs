@@ -347,9 +347,15 @@ spec = do
         readIORef closes `shouldReturn` 1
 
   describe "single status and read rules" $ do
-    it "runs the Chat recipe from the guide and preserves its typed answer" $
-      withReply 200 helloFixture $ \client -> fixtureModel >>= \model ->
+    it "runs the Chat recipe from the guide and preserves typed results" $ do
+      model <- fixtureModel
+      withReply 200 helloFixture $ \client ->
         Examples.ask client model `shouldReturn` Right "Hello!"
+      withReply 418 "" $ \client -> do
+        result <- Examples.ask client model
+        shouldFail (Client.UnexpectedStatus 418) Client.OpenThroughHeaders
+          (Client.ReceivedStatus 418) result
+        either Examples.explainFailure (const "") result `shouldBe` "Ollama returned HTTP 418"
     it "uses discovery's actual 201, handles HEAD 404 and requires a discovery body at 204" $ do
       withReply 201 "{\"models\":[]}" $ \client -> do
         result <- Client.runSingle client (prepareTagsDiscovery ConfiguredServer)

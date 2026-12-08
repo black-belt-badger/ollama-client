@@ -21,7 +21,6 @@ tested-with:
     GHC == 9.2.8, GHC == 9.4.8, GHC == 9.6.7, GHC == 9.8.4, GHC == 9.10.3, GHC == 9.12.4
 extra-source-files:
     package.yaml
-    examples/OllamaExamples.hs
     ci/consumer/Main.hs
 extra-doc-files:
     README.md
@@ -34,7 +33,9 @@ extra-doc-files:
     .github/copilot-instructions.md
     design/architecture.md
     manual/README.md
+    manual/README.html
     memory/release-state.md
+    examples/OllamaExamples.hs
 
 source-repository head
   type: git
