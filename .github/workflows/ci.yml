@@ -24,13 +24,31 @@ jobs:
         with:
           ref: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d
+      - name: Install the pinned tools and maintainer compiler
+        uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d
+        with:
+          ghc-version: '9.10.3'
+          cabal-version: '3.16.1.0'
+          stack-version: '3.11.1'
+          enable-stack: true
+          cabal-update: false
+      - name: Record the maintainer compiler directory
+        run: |
+          maintainer_bin=$(dirname -- "$(realpath -- "$(command -v ghc)")")
+          printf 'OLLAMA_VERIFY_TOOLS_GHC_BIN=%s\n' "$maintainer_bin" >> "$GITHUB_ENV"
+      - name: Install the matrix compiler
+        if: matrix.ghc != '9.10.3'
+        uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d
         with:
           ghc-version: ${{ matrix.ghc }}
           cabal-version: '3.16.1.0'
           stack-version: '3.11.1'
           enable-stack: true
           cabal-update: false
+      - name: Install verification system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends icu-devtools zlib1g-dev
       - name: Install pinned Hpack
         shell: bash
         run: |
@@ -46,13 +64,8 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.stack/snapshots
-          key: stack-snapshots-v2-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'ci/stack/*.yaml', 'ci/stack/*.yaml.lock') }}
-      - name: Install pinned manual renderer
-        run: |
-          python3 -m venv "$RUNNER_TEMP/client-docs"
-          "$RUNNER_TEMP/client-docs/bin/python3" -m pip install --require-hashes -r ci/manual-requirements.txt
-          printf '%s\n' "$RUNNER_TEMP/client-docs/bin" >> "$GITHUB_PATH"
+          key: stack-snapshots-v3-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'packaging/stack/*.yaml', 'packaging/stack/*.yaml.lock', 'tools/package.yaml', 'tools/stack.yaml', 'tools/stack.yaml.lock') }}
       - name: Verify source package and archive consumers
         env:
           EXPECTED_SHA: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}
-        run: runghc ci/Verify.hs ${{ matrix.ghc }}
+        run: ./tools/verify-release ${{ matrix.ghc }}

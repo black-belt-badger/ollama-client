@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Generated from docs/user/cookbook.md by ./tools/verify-release --render-guides. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Client cookbook</title>
+<style>body{font:1rem/1.6 system-ui,sans-serif;max-width:76ch;margin:2rem auto;padding:0 1rem}
+pre{overflow:auto;padding:1rem;border:1px solid}th,td{padding:.25rem .5rem;text-align:left}</style>
+</head><body><main>
+<h1 id="client-cookbook">Client cookbook</h1>
+<p>Start with the <a href="public-client-guide.html#run-chat-offline">Chat walkthrough</a>. The <a href="../../examples/OllamaExamples.hs">shared examples</a> use the same public request preparation and scoped execution.</p>
+<h2 id="stream-an-answer">Stream an answer</h2>
+<p>Use <code>prepareChatStream</code> with the same <code>ChatInput</code> and destination used
+for single Chat. The <a href="../../examples/OllamaExamples.hs">streaming recipes</a>
+show both ways to consume the terminal record.</p>
+<table>
+<thead>
+<tr>
+<th>Recipe</th>
+<th>Executor</th>
+<th>What to consume</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>live</code></td>
+<td><code>runStream</code></td>
+<td>Process each <code>ChatPart</code> in the progress callback and read the terminal value from <code>Completed final</code>.</td>
+</tr>
+<tr>
+<td><code>settle</code></td>
+<td><code>runStreamWithTerminal</code></td>
+<td>Process each <code>ChatPart</code> in the progress callback and consume the terminal value in the terminal handler. <code>Completed receipt</code> carries the handler&#39;s result.</td>
+</tr>
+<tr>
+<td><code>stopEarly</code></td>
+<td><code>runStream</code></td>
+<td>Return <code>Stop</code> from a progress callback to release the response and get <code>Stopped</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>For text, append <code>chatContent part</code> for each progress record
+and <code>chatContent (finalMessage final)</code> for the terminal record. The
+terminal record can carry a final delta. Progress callbacks run
+sequentially. <code>Stop</code> skips further reads and callbacks. The server may
+continue processing after the client releases the response.</p>
+<p>Next, <a href="#handle-typed-failures">handle typed failures</a>.</p>
+<h2 id="handle-typed-failures">Handle typed failures</h2>
+<p>Match the executor&#39;s <code>Either ClientError a</code>. The
+<a href="../../examples/OllamaExamples.hs"><code>explainFailure</code> example</a> matches
+<code>failure</code> for unexpected status, timeout, incomplete stream and an upload
+that succeeded remotely before connection release failed. Use
+<code>failurePhase</code> to locate the failure and <code>remoteOutcome</code> to decide what
+the application can safely do next.</p>
+<ul>
+<li><code>Unsent</code> indicates the Client has evidence the operation did not dispatch.</li>
+<li><code>Unknown</code> means transport may have submitted the request before a
+conclusive response. Check whether replay is safe before retrying.</li>
+<li><code>ReceivedStatus code</code> records a known HTTP status independently of
+decoding. <code>KnownSuccess</code> and <code>KnownUpload</code> can preserve a confirmed
+result when a callback or cleanup later fails.</li>
+</ul>
+<p><code>ClientError</code> contains redacted classifications. The application owns any
+output or effects already produced by callbacks. Configuration validation
+returns <code>ConfigError</code>. A failure to open the client scope can raise
+<code>ClientSetupException</code>. Caller cancellation propagates as an exception
+after cleanup.</p>
+<h2 id="upload-a-blob">Upload a blob</h2>
+<p>Use <code>runUpload</code> with a prepared blob digest and <code>Bytes</code> or <code>Snapshot</code>.
+The <a href="../../examples/OllamaExamples.hs">upload recipes</a> show both sources.
+The Client verifies SHA-256 before dispatch. It stages a file through one
+private open object on POSIX and unlinks it before copying.</p>
+
+</main></body></html>

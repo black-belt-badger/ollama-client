@@ -13,6 +13,7 @@ tested-with: >-
   GHC == 9.2.8, GHC == 9.4.8, GHC == 9.6.7,
   GHC == 9.8.4, GHC == 9.10.3, GHC == 9.12.4
 extra-doc-files:
+  - LICENSE
   - README.md
   - CHANGELOG.md
   - CONTRIBUTING.md
@@ -21,14 +22,19 @@ extra-doc-files:
   - CLAUDE.md
   - GEMINI.md
   - .github/copilot-instructions.md
-  - design/*.md
-  - manual/*.md
-  - manual/*.html
-  - memory/*.md
+  - .agents/HARNESS.md
+  - .agents/past.md
+  - .agents/present.md
+  - docs/*.md
+  - docs/developer/architecture/*.md
+  - docs/developer/requirements/*.md
+  - docs/user/*.md
+  - docs/user/*.html
   - examples/*.hs
+  - examples/local-chat/Main.hs
 extra-source-files:
   - package.yaml
-  - ci/consumer/Main.hs
+  - packaging/consumer/Main.hs
 dependencies:
   - base >= 4.16.4 && < 4.22
   - ollama-api ^>= 0.1.2.0

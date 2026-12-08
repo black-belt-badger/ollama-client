@@ -1,0 +1,29 @@
+name: ollama-client-tools
+version: 0.1.0.0
+synopsis: Local release verification for ollama-client
+license: MIT
+
+ghc-options: [-Wall, -Wcompat, -Werror]
+dependencies:
+  - base >= 4.20 && < 4.21
+  - directory
+  - filepath
+  - process
+  - unix
+
+executables:
+  verify-release:
+    main: VerifyRelease.hs
+    source-dirs: verification
+    other-modules: []
+    dependencies: [containers]
+  check-package:
+    main: CheckPackage.hs
+    source-dirs: [verification, common]
+    other-modules:
+      - CheckDocs
+      - DocLinks
+      - GuideHttp
+      - SourceArchive
+      - SourceArchiveFixtures
+    dependencies: [bytestring, cmark-gfm, containers, http-client, http-types, network-uri, tagsoup, text, wai, warp, zlib]

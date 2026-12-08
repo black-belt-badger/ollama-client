@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "session-start-example",
+            "type": "command",
+            "command": "echo {}",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

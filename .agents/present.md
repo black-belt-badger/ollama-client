@@ -1,0 +1,53 @@
+# Present
+
+Integration baseline on 8 December 2026 UTC: Client
+[`c84cdcce5a46e6c5e2b22800039c45016097a911`](https://github.com/black-belt-badger/ollama-client/commit/c84cdcce5a46e6c5e2b22800039c45016097a911).
+
+## What callers can rely on
+
+The public module `Ollama.Native.Client` executes the prepared native API
+through a scoped client. Keep destination and credential routing explicit,
+requests bounded and free of automatic retries, and failure classifications
+redacted. Preserve ordered progress callbacks, one delivery of terminal
+content and digest verification before uploads. Application code owns replay,
+model choice, credential storage and effects already produced by callbacks.
+[Architecture and operation inventory](../docs/developer/architecture/README.md) · [User manual](../docs/user/README.md)
+
+Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.2.0`. All six
+Stack plans lock [API `c1cb4a9c6287ba3976c48261fe85cd6bf2853857`](https://github.com/black-belt-badger/ollama-api/tree/c1cb4a9c6287ba3976c48261fe85cd6bf2853857)
+for development and local archive verification. The API's historical
+[GitHub release `v0.1.2.0`](https://github.com/black-belt-badger/ollama-api/releases/tag/v0.1.2.0)
+points to earlier source at `7ae3f6960228edb0bfdff87c26614ed2937964bf`.
+
+## What contributors must verify
+
+Support six locked Linux GHC plans from 9.2.8 through 9.12.4, with 9.10.3 as
+the default. Keep shipped examples runnable offline from each source archive.
+Run the seeded checkout and extracted tests and the independent installed
+consumer. Check package contents, installed visibility, and Haddock and guide
+navigation. [Local verification](../CONTRIBUTING.md#local-verification)
+
+[Client PR #42](https://github.com/black-belt-badger/ollama-client/pull/42)
+integrated the API pin above. Its [PR CI](https://github.com/black-belt-badger/ollama-client/actions/runs/48141717058)
+passed all six compiler plans separately on the PR head
+`d62147d544af478d0ea2f601f0e752767c59f4f4` and GitHub's proposed merge
+`4d8043541ab4261d17261472d03cf8ce13eed7ff` (both tree
+`3fe20f65032de5d764de0ddfd5536d0b89fbfaf2`).
+The offline inventory covers 46 prepared builders and 57 permitted
+builder/destination pairs, plus the local Embed extensions branch.
+[Background](past.md#pairing-with-the-finished-api)
+
+[Client #36](https://github.com/black-belt-badger/ollama-client/issues/36)
+owns the parity change under review, including the reader journey from
+[Client #37](https://github.com/black-belt-badger/ollama-client/issues/37).
+Use the review's revision and checks for evidence of that change.
+
+## Release decisions still open
+
+[API #25](https://github.com/black-belt-badger/ollama-api/issues/25) owns the
+first coordinated Hackage release. The final versions, exact paired candidates,
+compatibility and solver review, and approvals for upload and publication
+remain release gates. API `0.1.3.0` is provisional. The archived observation
+on 8 December 2026 UTC recorded HTTP 404 for both public Hackage package
+endpoints. Consult the channel before reporting availability. Live endpoint
+coverage belongs to Demo #3, as recorded in API #25.

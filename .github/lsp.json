@@ -1,0 +1,12 @@
+{
+  "lspServers": {
+    "haskell": {
+      "command": "haskell-language-server-wrapper",
+      "args": ["--lsp"],
+      "fileExtensions": {
+        ".hs": "haskell",
+        ".lhs": "haskell"
+      }
+    }
+  }
+}
