@@ -13,6 +13,23 @@ content and digest verification before uploads. Application code owns replay,
 model choice, credential storage and effects already produced by callbacks.
 [Architecture and operation inventory](../docs/developer/architecture/README.md) · [User manual](../docs/user/README.md)
 
+[Client #23](https://github.com/black-belt-badger/ollama-client/issues/23)
+adds single Chat and Generate helpers that derive the request schema and
+decode the generated content with the caller's `HasCodec` instance. Request
+failures retain the original `ClientError`. Named codec definitions use plain
+aliases at the schema root that avoid property-derived grammar rules.
+A root object with an empty property name uses a reference to preserve its
+grammar entry point. Two-sided integer bounds fit the signed 64-bit range,
+with literal alternatives at its edges. Unbounded integer codecs remain
+available. One-sided integer bounds fail schema preparation before dispatch.
+Repeated property checks can use a literal
+that satisfies all their constraints, with each required key emitted once.
+Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
+Disjoint codecs still require exactly one successful decode. Maps with value
+keys require explicit `SchemaFormat`, which also handles runtime-selected fields. This change
+awaits delivery. Live coverage belongs to Demo.
+[Structured output recipe](../docs/user/cookbook.md#decode-structured-output)
+
 Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.2.0`. All six
 Stack plans lock [API `c1cb4a9c6287ba3976c48261fe85cd6bf2853857`](https://github.com/black-belt-badger/ollama-api/tree/c1cb4a9c6287ba3976c48261fe85cd6bf2853857)
 for development and local archive verification. The API's historical
