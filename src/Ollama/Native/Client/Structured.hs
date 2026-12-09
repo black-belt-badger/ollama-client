@@ -19,7 +19,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import Data.Text.Encoding (encodeUtf8)
 import Ollama.Native.Client.Runtime (Client, ClientError, runSingle)
-import Ollama.Native.Client.Structured.Schema (deriveSchema)
+import Ollama.Native.Client.Structured.Schema (checkMapKeys, deriveSchema)
 import Ollama.Native.Contracts
 import Ollama.Native.Operations (PreparedSingle, prepareChat, prepareGenerate)
 
@@ -68,10 +68,11 @@ runStructured client content prepare =
       result <- runSingle client (prepare (SchemaFormat schema))
       pure $ case result of
         Left problem -> Left (StructuredRequestFailed problem)
-        Right reply -> case uniqueJSON (content reply) >>= parseMaybe (parseJSONVia (codec @a)) of
+        Right reply -> case uniqueJSON (content reply) >>= decodeContent of
           Nothing -> Left StructuredContentDecodeFailed
           Just value -> Right value
   where
+    decodeContent = parseMaybe (parseJSONVia (checkMapKeys (codec @a)))
     checkedSchema = do
       schema <- deriveSchema (codec @a)
       either (const Nothing) Just (validateObject (Lazy.toStrict (encode schema)))

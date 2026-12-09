@@ -1,3 +1,4 @@
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TypeApplications #-}
 
@@ -12,10 +13,11 @@ import Autodocodec
 import Autodocodec.Schema (validateAccordingTo)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Monad (foldM, forM_, guard, unless)
+import Data.Aeson (FromJSONKey (..), FromJSONKeyFunction (FromJSONKeyText), ToJSONKey (..))
 import qualified Data.Aeson as JSON
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Pair, parseEither)
+import Data.Aeson.Types (Pair, parseEither, toJSONKeyText)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as Lazy
 import qualified Data.ByteString.Lazy.Char8 as Lazy8
@@ -28,6 +30,7 @@ import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
+import qualified Data.Text.Lazy as LazyText
 import Data.Time (Day, TimeOfDay (..), fromGregorian)
 import Data.Word (Word64)
 import Fixture
@@ -308,6 +311,12 @@ spec = describe "structured output recipe" $ do
   it "keeps exactly-one matching conservative beside an unresolved alternative" $
     expectSchemaRejection (runChat @LiteralDisjointUnion)
 
+  it "preserves exclusivity when collecting definitions from an object union" $ do
+    parseEither (parseJSONVia (codec @LiteralObjectUnion))
+      (JSON.object ["choice" JSON..= overlappingObject]) `shouldSatisfy` either (const True) (const False)
+    expectSchemaRejection (runChat @LiteralObjectUnion)
+    expectSchemaRejection (runGenerate @LiteralObjectUnion)
+
   it "rejects a value-key map before dispatching Chat" $
     expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
 
@@ -327,6 +336,24 @@ spec = describe "structured output recipe" $ do
         schema = JSON.object ["type" JSON..= JSON.String "object", "additionalProperties" JSON..= stringSchema]
     withReply path (`shouldBe` schema) 200 (envelope path "{\"sky\":\"cloud\"}")
       (runChat @(Map.Map Text Text)) `shouldReturn` Right (Map.singleton "sky" "cloud")
+
+  it "preserves distinct String and lazy Text keys" $ do
+    let schema = JSON.object ["type" JSON..= JSON.String "object", "additionalProperties" JSON..= stringSchema]
+        payload = "{\"\":\"empty\",\"1\":\"one\",\"01\":\"zero one\",\"🌦\":\"sky\"}"
+        values = [("", "empty"), ("1", "one"), ("01", "zero one"), ("🌦", "sky")]
+        reply path = withReply path (`shouldBe` schema) 200 (envelope path payload)
+    reply "/api/chat" (runChat @(Map.Map String Text)) `shouldReturn` Right (Map.fromList values)
+    reply "/api/generate" (runGenerate @(HashMap.HashMap LazyText.Text Text))
+      `shouldReturn` Right (HashMap.fromList [(LazyText.pack key, value) | (key, value) <- values])
+
+  it "checks nested total text decoders for aliases before building the map" $ do
+    let path = "/api/generate"
+        reply payload = withReply path (const (pure ())) 200 (envelope path payload)
+          (runGenerate @(Map.Map Text (Map.Map FoldedKey Text)))
+    reply "{\"outer\":{\"sky\":\"cloud\"}}"
+      `shouldReturn` Right (Map.singleton "outer" (Map.singleton (FoldedKey "sky") "cloud"))
+    reply "{\"outer\":{\"sky\":\"cloud\",\"SKY\":\"rain\"}}"
+      `shouldReturn` Left Client.StructuredContentDecodeFailed
 
   it "accepts a caller-supplied array schema for a value-key map" $ do
     let path = "/api/chat"
@@ -550,6 +577,29 @@ instance HasCodec LiteralDisjointUnion where
                          <* (requiredFieldWith' "kind" branch .= const (Right "circle"))
     where
       branch = disjointEitherCodec (named "Flag" (codec @Bool)) (codec @Text)
+
+data LiteralObjectUnion = LiteralObjectUnion deriving (Eq, Show)
+
+overlappingObject :: JSON.Value
+overlappingObject = JSON.object ["tag" JSON..= JSON.String "same"]
+
+instance HasCodec LiteralObjectUnion where
+  codec = object "Literal object union" $
+    LiteralObjectUnion <$ (requiredFieldWith' "choice" literal .= const overlappingObject)
+                       <* (requiredFieldWith' "choice" branches .= const (Left "same"))
+    where
+      literal = EqCodec overlappingObject codec :: JSONCodec JSON.Value
+      branches = object "Object branches" $ disjointEitherCodec
+        (requiredFieldWith' "tag" (codec @Text))
+        (requiredFieldWith' "tag" (named "Label" (codec @Text)))
+
+newtype FoldedKey = FoldedKey Text deriving (Eq, Ord, Show, JSON.FromJSON, JSON.ToJSON)
+
+instance FromJSONKey FoldedKey where
+  fromJSONKey = FromJSONKeyText (FoldedKey . Text.toCaseFold)
+
+instance ToJSONKey FoldedKey where
+  toJSONKey = toJSONKeyText (\(FoldedKey key) -> key)
 
 data ConflictingKind = ConflictingKind deriving (Eq, Show)
 

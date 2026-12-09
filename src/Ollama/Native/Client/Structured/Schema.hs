@@ -5,24 +5,25 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
-module Ollama.Native.Client.Structured.Schema (deriveSchema) where
+module Ollama.Native.Client.Structured.Schema (deriveSchema, checkMapKeys) where
 
-import Autodocodec (Bounds (..), Codec (..), JSONCodec)
+import Autodocodec
+  ( Bounds (..), Codec (..), JSONCodec, ValueCodec, parseJSONVia, toJSONVia, valueCodec )
 import Autodocodec.Schema
   ( JSONSchema (..), KeyRequirement (Required), ObjectSchema (..), jsonSchemaVia, validateAccordingTo )
 import Control.Monad (foldM, forM, guard)
 import Control.Monad.State.Strict (StateT (..), evalStateT)
 import Control.Monad.Writer.Strict (Writer, runWriter, tell)
 import Data.Aeson
-  ( FromJSONKey (fromJSONKey), FromJSONKeyFunction (FromJSONKeyCoerce), Key
+  ( FromJSONKey (fromJSONKey), FromJSONKeyFunction (FromJSONKeyCoerce, FromJSONKeyText), Key
   , ToJSONKey (toJSONKey), ToJSONKeyFunction (ToJSONKeyText)
   , Value (Array, Number, Object, String), object, toJSON, (.=)
   )
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Pair)
+import Data.Aeson.Types (Pair, parseEither)
 import Data.Char (isAlphaNum, isAscii)
-import Data.Coerce (Coercible)
+import Data.Coerce (Coercible, coerce)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
 import Data.HashMap.Strict (HashMap)
@@ -288,15 +289,57 @@ checkCodec ancestors codec = case codec of
   ValueCodec -> pure ()
   PureCodec _ -> pure ()
 
--- Recover the key type from the map constructor's Coercible evidence.
--- Aeson text coercions admit every property name and decode it unchanged.
--- Other key decoders can reject names or alias them. Require an explicit
--- caller schema for those decoders and for maps encoded as pair arrays.
+-- Total text decoders include strict Text, lazy Text and String. Partial
+-- decoders (such as Int) and pair-array encodings need a caller schema.
 hasTextKeys :: forall map key value output. (Coercible (map key value) output, FromJSONKey key, ToJSONKey key)
   => Proxy output -> Proxy value -> Bool
 hasTextKeys _ _ = case (fromJSONKey @key, toJSONKey @key) of
   (FromJSONKeyCoerce, ToJSONKeyText _ _) -> True
+  (FromJSONKeyText _, ToJSONKeyText _ _) -> True
   _ -> False
+
+-- A custom total text decoder can still collapse different spellings. Check
+-- each key before the map parser can discard a member. Rebuild only the
+-- decoding codec, leaving the original available for schema derivation.
+checkMapKeys :: Codec context input output -> Codec context input output
+checkMapKeys original = case original of
+  MapCodec (inner :: JSONCodec value) ->
+    checkTextKeys @Map.Map (Proxy @value) (MapCodec (checkMapKeys inner))
+  HashMapCodec (inner :: JSONCodec value) ->
+    checkTextKeys @HashMap (Proxy @value) (HashMapCodec (checkMapKeys inner))
+  ArrayOfCodec name inner -> ArrayOfCodec name (checkMapKeys inner)
+  ObjectOfCodec name inner -> ObjectOfCodec name (checkMapKeys inner)
+  EqCodec value inner -> EqCodec value (checkMapKeys inner)
+  BimapCodec decode encode inner -> BimapCodec decode encode (checkMapKeys inner)
+  EitherCodec union left right -> EitherCodec union (checkMapKeys left) (checkMapKeys right)
+  DiscriminatedUnionCodec key encode alternatives ->
+    DiscriminatedUnionCodec key encode (fmap (fmap checkMapKeys) alternatives)
+  CommentCodec comment inner -> CommentCodec comment (checkMapKeys inner)
+  ReferenceCodec name inner -> ReferenceCodec name (checkMapKeys inner)
+  RequiredKeyCodec key inner comment -> RequiredKeyCodec key (checkMapKeys inner) comment
+  OptionalKeyCodec key inner comment -> OptionalKeyCodec key (checkMapKeys inner) comment
+  OptionalKeyWithDefaultCodec key inner value comment ->
+    OptionalKeyWithDefaultCodec key (checkMapKeys inner) value comment
+  OptionalKeyWithOmittedDefaultCodec key inner value comment ->
+    OptionalKeyWithOmittedDefaultCodec key (checkMapKeys inner) value comment
+  ApCodec fields field -> ApCodec (checkMapKeys fields) (checkMapKeys field)
+  _ -> original
+
+checkTextKeys :: forall map key value input output.
+  (Coercible (map key value) output, FromJSONKey key, ToJSONKey key)
+  => Proxy value -> ValueCodec input output -> ValueCodec input output
+checkTextKeys _ inner = case (fromJSONKey @key, toJSONKey @key) of
+  (FromJSONKeyCoerce, ToJSONKeyText encode _) -> checked (encode . coerce)
+  (FromJSONKeyText decode, ToJSONKeyText encode _) -> checked (encode . decode)
+  _ -> inner
+  where
+    checked canonical = BimapCodec decodeObject (toJSONVia inner) valueCodec
+      where
+        decodeObject value@(Object fields)
+          | any (\key -> canonical (Key.toText key) /= key) (KeyMap.keys fields) =
+              Left "Noncanonical object key"
+          | otherwise = parseEither (parseJSONVia inner) value
+        decodeObject value = parseEither (parseJSONVia inner) value
 
 -- Autodocodec emits root-relative references even when it emits their
 -- definitions inside properties or other subschemas.
@@ -325,5 +368,5 @@ collectObjectDefinitions schema = case schema of
     (\lifted -> ObjectKeySchema key presence lifted comment) <$> collectDefinitions field
   ObjectAnySchema -> pure ObjectAnySchema
   ObjectAnyOfSchema options -> ObjectAnyOfSchema <$> traverse collectObjectDefinitions options
-  ObjectOneOfSchema options -> ObjectAnyOfSchema <$> traverse collectObjectDefinitions options
+  ObjectOneOfSchema options -> ObjectOneOfSchema <$> traverse collectObjectDefinitions options
   ObjectAllOfSchema options -> ObjectAllOfSchema <$> traverse collectObjectDefinitions options
