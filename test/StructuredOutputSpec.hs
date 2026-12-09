@@ -317,6 +317,52 @@ spec = describe "structured output recipe" $ do
     expectSchemaRejection (runChat @LiteralObjectUnion)
     expectSchemaRejection (runGenerate @LiteralObjectUnion)
 
+  forM_ [("/api/chat", runChat @NestedValueUnion, runChat @NestedObjectUnion),
+         ("/api/generate", runGenerate @NestedValueUnion, runGenerate @NestedObjectUnion)] $
+    \(path, runValue, runObject) -> describe ("nested disjoint literal checks for " ++ show path) $ do
+      it "selects the outer value alternative when the inner union fails" $ do
+        let payload = "{\"kind\":\"circle\"}"
+            checkSchema schema = atKeys ["properties", "kind", "const"] schema
+              `shouldBe` Just (JSON.String "circle")
+        withReply path checkSchema 200 (envelope path payload) runValue
+          `shouldReturn` Right NestedValueUnion
+
+      it "selects the outer object alternative when the inner union fails" $ do
+        let payload = "{\"choice\":{\"kind\":\"circle\"}}"
+            checkSchema schema = atKeys ["properties", "choice", "const"] schema
+              `shouldBe` Just circleObject
+        withReply path checkSchema 200 (envelope path payload) runObject
+          `shouldReturn` Right NestedObjectUnion
+
+  forM_ [("/api/chat", runChat @NestedDateUnion, runChat @AmbiguousDateUnion, runChat @UnresolvedNestedUnion),
+         ("/api/generate", runGenerate @NestedDateUnion, runGenerate @AmbiguousDateUnion,
+          runGenerate @UnresolvedNestedUnion)] $
+    \(path, runDate, runAmbiguous, runUnresolved) -> describe ("nested literal proofs for " ++ show path) $ do
+      it "selects an inner date alternative using the codec's parser" $ do
+        let payload = "{\"kind\":\"2026-12-09\"}"
+            checkSchema schema = atKeys ["properties", "kind", "const"] schema
+              `shouldBe` Just (JSON.String "2026-12-09")
+        withReply path checkSchema 200 (envelope path payload) runDate
+          `shouldReturn` Right NestedDateUnion
+
+      it "rejects a date that matches both the inner date codec and the outer literal" $
+        expectSchemaRejection runAmbiguous
+
+      it "keeps a nested choice with an unresolved reference conservative" $
+        expectSchemaRejection runUnresolved
+
+  it "keeps nested disjoint value alternatives flat on the wire" $ do
+    let path = "/api/chat"
+        checkSchema schema = do
+          alternatives <- require "wire anyOf" (atKeys ["anyOf"] schema)
+          case alternatives of
+            JSON.Array options -> map (atKeys ["type"]) (toList options)
+              `shouldBe` map (Just . JSON.String) ["string", "string", "boolean"]
+            other -> expectationFailure ("expected an alternatives array, got " ++ show other)
+          atKeys ["oneOf"] schema `shouldBe` Nothing
+    withReply path checkSchema 200 (envelope path "true") (runChat @NestedWireUnion)
+      `shouldReturn` Right (NestedWireUnion (Right True))
+
   it "rejects a value-key map before dispatching Chat" $
     expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
 
@@ -617,6 +663,75 @@ instance HasCodec LiteralObjectUnion where
       branches = object "Object branches" $ disjointEitherCodec
         (requiredFieldWith' "tag" (codec @Text))
         (requiredFieldWith' "tag" (named "Label" (codec @Text)))
+
+data NestedValueUnion = NestedValueUnion deriving (Eq, Show)
+
+instance HasCodec NestedValueUnion where
+  codec = object "Nested value union" $
+    NestedValueUnion <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+                     <* (requiredFieldWith' "kind" branches .= const (Right "circle"))
+    where
+      branches = disjointEitherCodec
+        (disjointEitherCodec (codec @Day) (codec @TimeOfDay))
+        (literalTextCodec "circle")
+
+data NestedObjectUnion = NestedObjectUnion deriving (Eq, Show)
+
+circleObject :: JSON.Value
+circleObject = JSON.object ["kind" JSON..= JSON.String "circle"]
+
+instance HasCodec NestedObjectUnion where
+  codec = object "Nested object union" $
+    NestedObjectUnion <$ (requiredFieldWith' "choice" literal .= const circleObject)
+                      <* (requiredFieldWith' "choice" branches .= const (Right "circle"))
+    where
+      literal = EqCodec circleObject codec :: JSONCodec JSON.Value
+      branches = object "Object branches" $ disjointEitherCodec
+        (disjointEitherCodec (requiredFieldWith' "kind" (codec @Day))
+                             (requiredFieldWith' "kind" (codec @TimeOfDay)))
+        (requiredFieldWith' "kind" (literalTextCodec "circle"))
+
+data NestedDateUnion = NestedDateUnion deriving (Eq, Show)
+
+instance HasCodec NestedDateUnion where
+  codec = object "Nested date union" $
+    NestedDateUnion <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
+                    <* (requiredFieldWith' "kind" branches .= const (Left (Left (fromGregorian 2026 12 9))))
+    where
+      branches = disjointEitherCodec calendarBranches (codec @Bool)
+
+data AmbiguousDateUnion = AmbiguousDateUnion deriving (Eq, Show)
+
+instance HasCodec AmbiguousDateUnion where
+  codec = object "Ambiguous date union" $
+    AmbiguousDateUnion <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
+                       <* (requiredFieldWith' "kind" branches .= const (Right "2026-12-09"))
+    where
+      branches = disjointEitherCodec calendarBranches dateLiteral
+
+dateLiteral :: JSONCodec Text
+dateLiteral = literalTextCodec "2026-12-09"
+
+calendarBranches :: JSONCodec (Either Day TimeOfDay)
+calendarBranches = disjointEitherCodec (codec @Day) (codec @TimeOfDay)
+
+newtype NestedWireUnion = NestedWireUnion (Either (Either Day TimeOfDay) Bool)
+  deriving (Eq, Show)
+
+instance HasCodec NestedWireUnion where
+  codec = dimapCodec NestedWireUnion (\(NestedWireUnion result) -> result) $
+    disjointEitherCodec calendarBranches codec
+
+data UnresolvedNestedUnion = UnresolvedNestedUnion deriving (Eq, Show)
+
+instance HasCodec UnresolvedNestedUnion where
+  codec = object "Unresolved nested union" $
+    UnresolvedNestedUnion <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+                           <* (requiredFieldWith' "kind" branches .= const (Right "circle"))
+    where
+      branches = disjointEitherCodec
+        (disjointEitherCodec (named "Label" (codec @Text)) (codec @Text))
+        (literalTextCodec "circle")
 
 newtype FoldedKey = FoldedKey Text deriving (Eq, Ord, Show, JSON.FromJSON, JSON.ToJSON)
 

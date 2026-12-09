@@ -24,8 +24,9 @@ schema preparation. Generated JSON must use unique member names, including
 in nested or ignored content. Two-sided integer bounds fit the signed 64-bit range,
 with literal alternatives at its edges. Unbounded integer codecs remain
 available. One-sided integer bounds fail schema preparation before dispatch.
-Repeated property checks can use a literal
-that satisfies all their constraints, with each required key emitted once.
+Repeated property checks can use a literal that satisfies all their
+constraints, with each required key emitted once. Literal checks preserve
+nested disjoint choices and treat unresolved references conservatively.
 Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
 Disjoint codecs still require exactly one successful decode. The codec
 selects the branch before Client applies map key checks. Object maps with

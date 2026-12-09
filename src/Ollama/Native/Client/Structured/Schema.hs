@@ -7,12 +7,15 @@
 
 module Ollama.Native.Client.Structured.Schema (deriveSchema, decodeWithMapChecks) where
 
-import Autodocodec (Bounds (..), Codec (..), JSONCodec, Union (..))
+import Autodocodec
+  ( Bounds (..), Codec (..), JSONCodec, ObjectCodec, Union (..), ValueCodec, literalTextCodec
+  , requiredFieldWith', toJSONVia )
+import qualified Autodocodec as Codec
 import Autodocodec.Aeson.Decode (parseJSONContextVia)
 import Autodocodec.Schema
-  ( JSONSchema (..), KeyRequirement (Required), ObjectSchema (..), jsonSchemaVia, validateAccordingTo )
+  ( JSONSchema (..), KeyRequirement (..), ObjectSchema (..), jsonSchemaVia, validateAccordingTo )
 import Control.Monad (foldM, forM, guard)
-import Control.Monad.State.Strict (StateT (..), evalStateT)
+import Control.Monad.State.Strict (StateT (..), evalStateT, gets, modify')
 import Control.Monad.Writer.Strict (Writer, WriterT (..), lift, runWriter, tell)
 import Data.Aeson
   ( FromJSON1 (liftParseJSON), FromJSONKey (fromJSONKey)
@@ -32,7 +35,7 @@ import Data.Int (Int64)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
-import Data.Maybe (listToMaybe)
+import Data.Maybe (isJust, listToMaybe)
 import Data.Monoid (All (..))
 import Data.Proxy (Proxy (..))
 import qualified Data.Set as Set
@@ -44,7 +47,8 @@ type DefinitionIds = Map.Map Text Text
 deriveSchema :: JSONCodec a -> Maybe Value
 deriveSchema resultCodec = do
   evalStateT (checkCodec Set.empty resultCodec) Map.empty
-  let (schema, (declared, references)) = runWriter (collectDefinitions (jsonSchemaVia resultCodec))
+  projected <- groupedSchemaVia resultCodec
+  let (schema, (declared, references)) = runWriter (collectDefinitions projected)
   definitions <- foldM insertDefinition Map.empty declared
   guard (all (`Map.member` definitions) references)
   let occupied = propertyRuleNames schema
@@ -63,6 +67,129 @@ deriveSchema resultCodec = do
       pure (toJSON (RefSchema alias), (Key.fromText alias .= body) : named)
     else pure (body, named)
   if null entries then pure root else addKeyword "$defs" (object entries) root
+
+-- Autodocodec flattens adjacent schema unions. A nested disjoint codec can
+-- fail as a whole even when several of its leaves match a literal. Retain
+-- each choice's grouping until the literal intersections have been checked.
+groupedSchemaVia :: ValueCodec input output -> Maybe JSONSchema
+groupedSchemaVia resultCodec = evalStateT (valueSchema resultCodec) Set.empty
+
+type SchemaProjection = StateT (Set.Set Text) Maybe
+
+valueSchema :: ValueCodec input output -> SchemaProjection JSONSchema
+valueSchema codec = case codec of
+  ArrayOfCodec name item -> maybe id CommentSchema name . ArraySchema <$> valueSchema item
+  ObjectOfCodec name fields -> maybe id CommentSchema name . ObjectSchema <$> objectSchema fields
+  MapCodec item -> MapSchema <$> valueSchema item
+  HashMapCodec item -> MapSchema <$> valueSchema item
+  EitherCodec union left right -> valueUnion union <$> valueSchema left <*> valueSchema right
+  BimapCodec _ _ inner -> valueSchema inner
+  CommentCodec comment inner -> CommentSchema comment <$> valueSchema inner
+  ReferenceCodec name inner -> do
+    seen <- gets (Set.member name)
+    if seen
+      then pure (RefSchema name)
+      else do
+        modify' (Set.insert name)
+        definition <- valueSchema inner
+        pure (WithDefSchema (Map.singleton name definition) (RefSchema name))
+  _ -> pure (jsonSchemaVia codec)
+  where
+    valueUnion DisjointUnion left right = OneOfSchema (left :| [right])
+    valueUnion PossiblyJointUnion left right = AnyOfSchema (flattenAnyOf (left :| [right]))
+    flattenAnyOf = (>>= \schema -> case schema of
+      AnyOfSchema options -> options
+      _ -> schema :| [])
+
+-- Unconditional field checks belong to the same object scope. Check branches
+-- separately so a field in one alternative cannot restrict another.
+objectSchema :: ObjectCodec input output -> SchemaProjection ObjectSchema
+objectSchema codec = do
+  (schema, checks) <- projectObject codec
+  literals <- lift (traverse exactIntersection checks)
+  pure (replaceFieldChecks (Map.mapMaybe id literals) schema)
+
+data FieldCheck = FieldCheck JSONSchema (Maybe (Value -> Bool))
+
+type FieldChecks = Map.Map Text (NonEmpty FieldCheck)
+
+projectObject :: ObjectCodec input output -> SchemaProjection (ObjectSchema, FieldChecks)
+projectObject codec = case codec of
+  RequiredKeyCodec key field doc -> projectField key Required field doc
+  OptionalKeyCodec key field doc -> projectField key (Optional Nothing) field doc
+  OptionalKeyWithDefaultCodec key field fallback doc ->
+    projectField key (Optional (Just (toJSONVia field fallback))) field doc
+  OptionalKeyWithOmittedDefaultCodec key field fallback doc ->
+    projectField key (Optional (Just (toJSONVia field fallback))) field doc
+  BimapCodec _ _ inner -> projectObject inner
+  EitherCodec union left right -> withoutFields <$> (objectUnion union <$> objectSchema left <*> objectSchema right)
+  DiscriminatedUnionCodec key _ alternatives -> do
+    branches <- HashMap.traverseWithKey (\tag (_, branch) ->
+      objectSchema (branch <* (requiredFieldWith' key (literalTextCodec tag) Codec..= const tag))) alternatives
+    pure (withoutFields (maybe ObjectAnySchema ObjectOneOfSchema (NonEmpty.nonEmpty (toList branches))))
+  PureCodec _ -> pure (withoutFields ObjectAnySchema)
+  ApCodec fields field -> mergeFields <$> projectObject fields <*> projectObject field
+  where
+    withoutFields schema = (schema, Map.empty)
+    objectUnion DisjointUnion left right = ObjectOneOfSchema (left :| [right])
+    objectUnion PossiblyJointUnion left right = ObjectAnyOfSchema ((left :| [right]) >>= \schema -> case schema of
+      ObjectAnyOfSchema options -> options
+      _ -> schema :| [])
+    mergeFields (left, leftChecks) (right, rightChecks) =
+      (ObjectAllOfSchema (flatten left <> flatten right), Map.unionWith (<>) leftChecks rightChecks)
+    flatten (ObjectAllOfSchema fields) = fields
+    flatten schema = schema :| []
+
+projectField :: Text -> KeyRequirement -> ValueCodec input output -> Maybe Text
+  -> SchemaProjection (ObjectSchema, FieldChecks)
+projectField key presence field doc = do
+  schema <- valueSchema field
+  let matcher = (isJust . parseMaybe (parseJSONContextVia field)) <$ guard (not (hasReference field))
+  pure (ObjectKeySchema key presence schema doc, Map.singleton key (FieldCheck schema matcher :| []))
+
+-- A codec's schema may omit a parser constraint. When the property codecs
+-- can be checked directly, use their actual union semantics to prove a
+-- repeated-property literal. Leave references to the conservative matcher.
+exactIntersection :: NonEmpty FieldCheck -> Maybe (Maybe Value)
+exactIntersection checks = case nubOrd [stripComments schema | FieldCheck schema _ <- toList checks] of
+  _ : _ : _ -> case (listToMaybe [value | FieldCheck schema _ <- toList checks
+                                       , ValueSchema value <- [stripComments schema]],
+                      traverse (\(FieldCheck _ matcher) -> matcher) checks) of
+    (Just literal, Just matchers) -> Just literal <$ guard (all ($ literal) matchers)
+    _ -> pure Nothing
+  _ -> pure Nothing
+  where
+    stripComments (CommentSchema _ schema) = stripComments schema
+    stripComments schema = schema
+
+replaceFieldChecks :: Map.Map Text Value -> ObjectSchema -> ObjectSchema
+replaceFieldChecks literals schema = case schema of
+  ObjectKeySchema key presence field doc ->
+    ObjectKeySchema key presence (maybe field (keepComments field . ValueSchema) (Map.lookup key literals)) doc
+  ObjectAllOfSchema fields -> ObjectAllOfSchema (replaceFieldChecks literals <$> fields)
+  _ -> schema
+  where
+    keepComments (CommentSchema comment field) = CommentSchema comment . keepComments field
+    keepComments _ = id
+
+hasReference :: Codec context input output -> Bool
+hasReference codec = case codec of
+  ReferenceCodec _ _ -> True
+  ArrayOfCodec _ inner -> hasReference inner
+  ObjectOfCodec _ inner -> hasReference inner
+  MapCodec inner -> hasReference inner
+  HashMapCodec inner -> hasReference inner
+  EqCodec _ inner -> hasReference inner
+  BimapCodec _ _ inner -> hasReference inner
+  CommentCodec _ inner -> hasReference inner
+  EitherCodec _ left right -> hasReference left || hasReference right
+  DiscriminatedUnionCodec _ _ choices -> any (hasReference . snd) choices
+  RequiredKeyCodec _ inner _ -> hasReference inner
+  OptionalKeyCodec _ inner _ -> hasReference inner
+  OptionalKeyWithDefaultCodec _ inner _ _ -> hasReference inner
+  OptionalKeyWithOmittedDefaultCodec _ inner _ _ -> hasReference inner
+  ApCodec fields field -> hasReference fields || hasReference field
+  _ -> False
 
 definitionIds :: Set.Set Text -> Map.Map Text JSONSchema -> DefinitionIds
 definitionIds occupied definitions = Map.fromAscList (zip (Map.keys definitions) available)
@@ -85,7 +212,7 @@ propertyRuleNames = valueRules ""
       MapSchema item -> valueRules (childPath path "additional-value") item
       ObjectSchema fields -> objectRules path fields
       AnyOfSchema options -> unionRules valueRules path options
-      OneOfSchema options -> unionRules valueRules path options
+      OneOfSchema options -> unionRules valueRules path (flattenValueChoices options)
       CommentSchema _ inner -> valueRules path inner
       _ -> Set.empty
     objectRules path schema = case schema of
@@ -93,7 +220,7 @@ propertyRuleNames = valueRules ""
         let name = childPath path key
         in Set.insert (grammarName name) (valueRules name field)
       ObjectAnyOfSchema options -> unionRules objectRules path options
-      ObjectOneOfSchema options -> unionRules objectRules path options
+      ObjectOneOfSchema options -> unionRules objectRules path (flattenObjectChoices options)
       ObjectAllOfSchema options -> foldMap (objectRules path) options
       ObjectAnySchema -> Set.empty
     unionRules rules path options = foldMap visit (zip [0 :: Int ..] (toList options))
@@ -118,13 +245,25 @@ renderSchema ids schema = case schema of
   ObjectSchema fields -> renderObjectSchema ids fields
   AnyOfSchema options -> object . pure . ("anyOf" .=) <$> traverse (renderSchema ids) options
   -- The renderer can omit the constraints that made the parsers disjoint.
-  OneOfSchema options -> object . pure . ("anyOf" .=) <$> traverse (renderSchema ids) options
+  OneOfSchema options -> object . pure . ("anyOf" .=) <$> traverse (renderSchema ids) (flattenValueChoices options)
   CommentSchema outer (CommentSchema inner body) -> renderSchema ids (CommentSchema (outer <> "\n" <> inner) body)
   CommentSchema comment inner -> renderSchema ids inner >>= addKeyword "$comment" (String comment)
   IntegerSchema bounds -> renderInteger bounds
   RefSchema name -> toJSON . RefSchema <$> Map.lookup name ids
   WithDefSchema _ _ -> Nothing
   _ -> pure (toJSON schema)
+
+-- Once emitted as anyOf, the alternatives are associative. Keep the existing
+-- flat wire layout and reserve the rule names for that same layout.
+flattenValueChoices :: NonEmpty JSONSchema -> NonEmpty JSONSchema
+flattenValueChoices options = options >>= \schema -> case schema of
+  OneOfSchema inner -> flattenValueChoices inner
+  _ -> schema :| []
+
+flattenObjectChoices :: NonEmpty ObjectSchema -> NonEmpty ObjectSchema
+flattenObjectChoices options = options >>= \schema -> case schema of
+  ObjectOneOfSchema inner -> flattenObjectChoices inner
+  _ -> schema :| []
 
 renderInteger :: Bounds Integer -> Maybe Value
 renderInteger bounds@(Bounds lower upper) =
@@ -156,7 +295,7 @@ addKeyword _ _ _ = Nothing
 renderObjectSchema :: DefinitionIds -> ObjectSchema -> Maybe Value
 renderObjectSchema ids schema = case schema of
   ObjectAnyOfSchema options -> renderUnion "anyOf" options
-  ObjectOneOfSchema options -> renderUnion "anyOf" options
+  ObjectOneOfSchema options -> renderUnion "anyOf" (flattenObjectChoices options)
   _ -> case splitObjectConjunction schema of
     (fields, []) -> object . (objectType :) <$> renderFields ids fields
     ([], [conjunct]) -> renderObjectSchema ids conjunct
@@ -271,9 +410,10 @@ checkCodec ancestors codec = case codec of
   DiscriminatedUnionCodec _ _ alternatives -> mapM_ (checkCodec ancestors . snd) alternatives
   CommentCodec _ inner -> checkCodec ancestors inner
   ReferenceCodec name inner -> do
-    -- jsonSchemaVia stops at names it has already seen in the whole codec.
+    -- Schema projection stops at names it has already seen in the whole codec.
     -- Project each occurrence independently, then stop descent at recursion.
-    let (body, (nested, _)) = runWriter (collectDefinitions (jsonSchemaVia inner))
+    projected <- lift (groupedSchemaVia inner)
+    let (body, (nested, _)) = runWriter (collectDefinitions projected)
     StateT $ \definitions -> do
       checked <- foldM insertDefinition definitions ((name, body) : nested)
       pure ((), checked)
