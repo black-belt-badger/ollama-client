@@ -47,9 +47,6 @@ extra-doc-files:
     docs/user/cookbook.md
     docs/user/public-client-guide.md
     docs/user/README.md
-    docs/user/cookbook.html
-    docs/user/public-client-guide.html
-    docs/user/README.html
     examples/OllamaExamples.hs
     examples/StructuredOutput.hs
     examples/local-chat/Main.hs

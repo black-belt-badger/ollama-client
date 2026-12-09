@@ -23,7 +23,6 @@ executables:
     other-modules:
       - CheckDocs
       - DocLinks
-      - GuideHttp
       - SourceArchive
       - SourceArchiveFixtures
-    dependencies: [bytestring, cmark-gfm, containers, http-client, http-types, network-uri, tagsoup, text, wai, warp, zlib]
+    dependencies: [bytestring, cmark-gfm, containers, network-uri, tagsoup, text, zlib]

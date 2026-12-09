@@ -51,10 +51,9 @@ Haddock, and compiles and runs the independent example consumer with the
 locked API. It compiles the live recipe and exercises negative probes for
 installed hidden modules.
 
-Edit the user guides in Markdown and regenerate their browser pages with
-`./tools/verify-release --render-guides`. Include the generated HTML in the patch.
-The verifier checks it against the Markdown and follows the installed Haddock
-links over loopback HTTP through the guide sections and example source.
+Edit the user guides in Markdown. Haddock links to a pinned GitHub revision.
+The same guides ship in the package for offline reading. When updating a
+reader link, verify its pinned destination and the shipped Markdown heading.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
 cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories

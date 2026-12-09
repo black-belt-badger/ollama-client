@@ -15,7 +15,6 @@ executable check-package
   other-modules:
       CheckDocs
       DocLinks
-      GuideHttp
       SourceArchive
       SourceArchiveFixtures
   hs-source-dirs:
@@ -29,15 +28,11 @@ executable check-package
     , containers
     , directory
     , filepath
-    , http-client
-    , http-types
     , network-uri
     , process
     , tagsoup
     , text
     , unix
-    , wai
-    , warp
     , zlib
   default-language: Haskell2010
 

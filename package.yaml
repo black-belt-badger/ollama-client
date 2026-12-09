@@ -31,7 +31,6 @@ extra-doc-files:
   - docs/developer/architecture/*.svg
   - docs/developer/requirements/*.md
   - docs/user/*.md
-  - docs/user/*.html
   - examples/*.hs
   - examples/local-chat/Main.hs
 extra-source-files:

@@ -1,6 +1,6 @@
 module Main (main) where
 
-import CheckDocs (checkDocs, checkGuides, checkHaddock, checkLinks, docFixtures, renderGuides)
+import CheckDocs (checkDocs, checkHaddock, checkLinks, docFixtures)
 import Control.Exception (onException)
 import SourceArchive (againstSource, stageArchive)
 import SourceArchiveFixtures (archiveFixtures)
@@ -16,8 +16,6 @@ main = do
     ["doc-fixtures"] -> getExecutablePath >>= docFixtures
     ["doc-fixture", root, file] -> checkLinks root file
     ["docs", root, inventory] -> readFile inventory >>= checkDocs root . lines
-    ["check-guides", root] -> checkGuides root
-    ["render-guides", root] -> renderGuides root
     ["haddock", root] -> checkHaddock root
     ["archive", root, package, inventory, candidate, destination] -> do
       expected <- lines <$> readFile inventory
@@ -25,4 +23,4 @@ main = do
       createDirectory destination
       _ <- stageArchive destination verified `onException` removePathForcibly destination
       pure ()
-    _ -> die "Usage: check-package archive ROOT PACKAGE INVENTORY ARCHIVE STAGING | docs ROOT INVENTORY | check-guides ROOT | render-guides ROOT | haddock ROOT | archive-fixtures | doc-fixtures"
+    _ -> die "Usage: check-package archive ROOT PACKAGE INVENTORY ARCHIVE STAGING | docs ROOT INVENTORY | haddock ROOT | archive-fixtures | doc-fixtures"
