@@ -38,6 +38,10 @@ extra-doc-files:
     docs/agents.md
     docs/README.md
     docs/developer/architecture/README.md
+    docs/developer/architecture/chat-stream.puml
+    docs/developer/architecture/client-components.puml
+    docs/developer/architecture/chat-stream.svg
+    docs/developer/architecture/client-components.svg
     docs/developer/requirements/future.md
     docs/developer/requirements/scrapbook.md
     docs/user/cookbook.md

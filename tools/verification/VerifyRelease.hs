@@ -117,6 +117,8 @@ releaseFiles =
   , "docs/user/public-client-guide.md", "docs/user/cookbook.md"
   , "docs/user/README.html", "docs/user/public-client-guide.html", "docs/user/cookbook.html"
   , "docs/developer/architecture/README.md"
+  , "docs/developer/architecture/client-components.puml", "docs/developer/architecture/client-components.svg"
+  , "docs/developer/architecture/chat-stream.puml", "docs/developer/architecture/chat-stream.svg"
   , "docs/developer/requirements/future.md", "docs/developer/requirements/scrapbook.md"
   ]
 
