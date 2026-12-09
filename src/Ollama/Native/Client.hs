@@ -1,22 +1,22 @@
 -- | Scoped HTTP execution for the public pure Ollama API. Prepare an operation
 -- with @Ollama.Native.Operations@, then choose the corresponding executor.
 --
--- Start from the <https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/docs/user/README.md user manual> or follow the
--- <https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/docs/user/public-client-guide.md#run-chat-offline offline Chat walkthrough>. The recipe
+-- Start from the <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/README.md user manual> or follow the
+-- <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/public-client-guide.md#run-chat-offline offline Chat walkthrough>. The recipe
 -- prepares a request with @prepareChat@ and executes it with 'runSingle'.
 -- The source archive includes a <docs/user/public-client-guide.md copy of the walkthrough>.
 -- To execute the same request against Ollama,
--- <https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/docs/user/public-client-guide.md#configure-a-live-server configure a live server>
+-- <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/public-client-guide.md#configure-a-live-server configure a live server>
 -- with 'setServer' and open a 'withClient' scope. See the shipped
 -- <examples/local-chat/Main.hs local executable> and
 -- <examples/OllamaExamples.hs shared recipes>.
 --
--- Learn to <https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/docs/user/cookbook.md#stream-an-answer stream an answer> with
+-- Learn to <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/cookbook.md#stream-an-answer stream an answer> with
 -- 'runStream' or 'runStreamWithTerminal' and
--- <https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/docs/user/cookbook.md#handle-typed-failures handle typed failures>. Use
+-- <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/cookbook.md#handle-typed-failures handle typed failures>. Use
 -- t'ClientError' to tell an unsent operation from an uncertain or confirmed
 -- outcome.
--- For <https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/docs/user/cookbook.md#decode-structured-output structured output>,
+-- For <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/cookbook.md#decode-structured-output structured output>,
 -- use 'runStructuredChat' or 'runStructuredGenerate' with a result codec.
 -- Match t'StructuredOutputError' to distinguish execution and content failures.
 module Ollama.Native.Client

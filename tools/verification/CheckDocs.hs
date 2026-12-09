@@ -185,7 +185,7 @@ guideTargets =
 
 haddockLinks :: [String]
 haddockLinks = map (pinned ++) guideTargets ++ [guide, examples, liveExample]
-  where pinned = "https://github.com/black-belt-badger/ollama-client/blob/6295e0158412dd5be41262f198ff0d621772e0cd/"
+  where pinned = "https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/"
 
 haddockSymbols :: [String]
 haddockSymbols =

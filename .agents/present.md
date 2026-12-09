@@ -20,7 +20,8 @@ failures retain the original `ClientError`. Named codec definitions use plain
 aliases at the schema root that avoid property-derived grammar rules.
 A root object with an empty property name uses a collision-aware reference
 to preserve its grammar entry point. Conflicting named definitions fail
-schema preparation. Generated JSON must use unique member names, including
+schema preparation. Only definitions reachable from the emitted schema are
+rendered. Generated JSON must use unique member names, including
 in nested or ignored content. Two-sided integer bounds fit the signed 64-bit range,
 with literal alternatives at its edges. Unbounded integer codecs remain
 available. One-sided integer bounds fail schema preparation before dispatch.
@@ -31,7 +32,8 @@ branches. A branch whose input shape cannot match fails without resolving
 its references. Other unresolved references retain their uncertainty.
 Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
 Disjoint codecs still require exactly one successful decode. The codec
-selects the branch before Client applies map key checks. Object maps with
+selects the branch before Client applies map key checks to a repeated
+literal or to generated content. Object maps with
 total text key decoders require a lossless round trip for each generated
 key and reject collisions under the map's key equality. Maps with value
 keys or partial object key decoders require explicit `SchemaFormat`,

@@ -48,9 +48,9 @@ deriveSchema :: JSONCodec a -> Maybe Value
 deriveSchema resultCodec = do
   evalStateT (checkCodec Set.empty resultCodec) Map.empty
   projected <- groupedSchemaVia resultCodec
-  let (schema, (declared, references)) = runWriter (collectDefinitions projected)
-  definitions <- foldM insertDefinition Map.empty declared
-  guard (all (`Map.member` definitions) references)
+  let (schema, (declared, _)) = runWriter (collectDefinitions projected)
+  allDefinitions <- foldM insertDefinition Map.empty declared
+  definitions <- reachableDefinitions allDefinitions schema
   let occupied = propertyRuleNames schema
       ids = definitionIds occupied definitions
   body <- renderSchema ids schema
@@ -67,6 +67,19 @@ deriveSchema resultCodec = do
       pure (toJSON (RefSchema alias), (Key.fromText alias .= body) : named)
     else pure (body, named)
   if null entries then pure root else addKeyword "$defs" (object entries) root
+
+-- Run after literal collapse and definition collection. The root and each
+-- collected body contain references, with declarations already hoisted.
+reachableDefinitions :: Map.Map Text JSONSchema -> JSONSchema -> Maybe (Map.Map Text JSONSchema)
+reachableDefinitions definitions root = visit Set.empty (referencesIn root)
+  where
+    referencesIn = snd . snd . runWriter . collectDefinitions
+    visit seen [] = pure (Map.restrictKeys definitions seen)
+    visit seen (name : rest)
+      | Set.member name seen = visit seen rest
+      | otherwise = do
+          definition <- Map.lookup name definitions
+          visit (Set.insert name seen) (referencesIn definition ++ rest)
 
 -- Autodocodec flattens adjacent schema unions. A nested disjoint codec can
 -- fail as a whole even when several of its leaves match a literal. Retain
@@ -159,7 +172,7 @@ exactIntersection checks = case nubOrd [stripComments schema | FieldCheck schema
   _ -> Nothing
   where
     accepts value (FieldCheck _ matcher) = case matcher value of
-      Matches _ -> True
+      Matches (All validKeys) _ -> validKeys
       _ -> False
 
 stripComments :: JSONSchema -> JSONSchema
@@ -195,28 +208,43 @@ replaceFieldChecks literals schema = case schema of
     keepComments (CommentSchema comment field) = CommentSchema comment . keepComments field
     keepComments _ = id
 
+-- Track ordinary parsing and key validity independently. In an unresolved
+-- match the key evidence describes the case where that branch succeeds.
 -- A choice can definitely decode without a known output when an unresolved
--- preferred branch precedes a successful fallback. Only a known output can
--- be passed to a fallible transformation or used in an equality check.
-data LiteralMatch a = NoMatch | Unresolved | Matches (Maybe a)
+-- preferred branch precedes a successful fallback.
+data LiteralMatch a = NoMatch | Unresolved All | Matches All (Maybe a)
 
 instance Functor LiteralMatch where
   fmap _ NoMatch = NoMatch
-  fmap _ Unresolved = Unresolved
-  fmap f (Matches value) = Matches (fmap f value)
+  fmap _ (Unresolved keys) = Unresolved keys
+  fmap f (Matches keys value) = Matches keys (fmap f value)
 
 instance Applicative LiteralMatch where
-  pure = Matches . Just
+  pure = Matches mempty . Just
   NoMatch <*> _ = NoMatch
   _ <*> NoMatch = NoMatch
-  Matches f <*> Matches value = Matches (f <*> value)
-  _ <*> _ = Unresolved
+  Matches left f <*> Matches right value = Matches (left <> right) (f <*> value)
+  Unresolved left <*> rhs = Unresolved (left <> literalKeyChecks rhs)
+  lhs <*> Unresolved right = Unresolved (literalKeyChecks lhs <> right)
+
+literalKeyChecks :: LiteralMatch a -> All
+literalKeyChecks result = case result of
+  NoMatch -> mempty
+  Unresolved keys -> keys
+  Matches keys _ -> keys
+
+addLiteralKeyChecks :: All -> LiteralMatch a -> LiteralMatch a
+addLiteralKeyChecks keys result = case result of
+  NoMatch -> NoMatch
+  Unresolved other -> Unresolved (keys <> other)
+  Matches other value -> Matches (keys <> other) value
 
 matchLiteral :: forall context input output. Codec context input output -> context -> LiteralMatch output
 matchLiteral original
-  | not (hasReference original) = matchParser (parseJSONContextVia original)
+  | not (hasCodecFeature ReferenceFeature Set.empty original) = matchParser original
   | otherwise = \input -> case original of
-      ReferenceCodec _ _ -> Unresolved
+      ReferenceCodec name inner ->
+        Unresolved (All (not (hasCodecFeature MapFeature (Set.singleton name) inner)))
       CommentCodec _ inner -> matchLiteral inner input
       ArrayOfCodec _ inner -> case input of
         Array items -> coerce <$> traverse (matchLiteral inner) items
@@ -247,58 +275,74 @@ matchLiteral original
       OptionalKeyWithOmittedDefaultCodec key inner fallback _ ->
         coerce <$> maybe (pure fallback) (matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
       ApCodec fields field -> matchLiteral fields input <*> matchLiteral field input
-      _ -> matchParser (parseJSONContextVia original) input
+      _ -> matchParser original input
   where
-    matchParser parser value = maybe NoMatch pure (parseMaybe parser value)
+    matchParser codec value = case parseMaybe (runWriterT . decodeChecked codec) value of
+      Nothing -> NoMatch
+      Just (decoded, keys) -> Matches keys (Just decoded)
     checkOutput f result = case result of
       NoMatch -> NoMatch
-      Matches (Just value) -> maybe NoMatch pure (f value)
-      _ -> Unresolved
+      Matches keys (Just value) -> maybe NoMatch (Matches keys . Just) (f value)
+      Matches keys Nothing -> Unresolved keys
+      Unresolved keys -> Unresolved keys
 
 literalChoice :: Union -> LiteralMatch a -> LiteralMatch a -> LiteralMatch a
 literalChoice PossiblyJointUnion left right = case left of
-  Matches _ -> left
+  Matches _ _ -> left
   NoMatch -> right
-  Unresolved -> case right of
-    Matches _ -> Matches Nothing
-    _ -> Unresolved
+  Unresolved keys -> case right of
+    Matches other _ -> Matches (keys <> other) Nothing
+    _ -> Unresolved (keys <> literalKeyChecks right)
 literalChoice DisjointUnion left right = case (left, right) of
-  (Matches _, Matches _) -> NoMatch
-  (Unresolved, _) -> Unresolved
-  (_, Unresolved) -> Unresolved
+  (Matches _ _, Matches _ _) -> NoMatch
   (NoMatch, _) -> right
   (_, NoMatch) -> left
+  (Unresolved _, Matches keys _) -> Unresolved keys
+  (Matches keys _, Unresolved _) -> Unresolved keys
+  (Unresolved leftKeys, Unresolved rightKeys) -> Unresolved (leftKeys <> rightKeys)
 
 matchLiteralMap :: forall map key value output.
-  (Coercible (map key value) output, FromJSON1 (map key), Traversable (map key))
+  ( Coercible (map key value) output, FromJSONKey key, ToJSONKey key
+  , FromJSON1 (map key), Traversable (map key) )
   => (map key (LiteralMatch value) -> Int) -> JSONCodec value -> Value -> LiteralMatch output
 matchLiteralMap size inner input@(Object fields) =
   case parseMaybe (liftParseJSON Nothing (pure . matchLiteral inner)
     (const (fail "Expected object map keys"))) input of
-    Just entries | size entries == KeyMap.size fields -> coerce <$> sequenceA entries
-    -- A key collision can hide evidence from one of the source properties.
-    Just _ -> Unresolved
     Nothing -> NoMatch
+    Just entries
+      | size entries == KeyMap.size fields ->
+          addLiteralKeyChecks (All (mapKeysRoundTrip @key fields)) (coerce <$> sequenceA entries)
+      -- A collision invalidates the keys. Check every source value in case
+      -- the collapsed map lost evidence of an ordinary parse failure.
+      | otherwise -> addLiteralKeyChecks (All False) $
+          (\_ values -> coerce values) <$> traverse (matchLiteral inner) fields <*> sequenceA entries
 matchLiteralMap _ _ _ = NoMatch
 
-hasReference :: Codec context input output -> Bool
-hasReference codec = case codec of
-  ReferenceCodec _ _ -> True
-  ArrayOfCodec _ inner -> hasReference inner
-  ObjectOfCodec _ inner -> hasReference inner
-  MapCodec inner -> hasReference inner
-  HashMapCodec inner -> hasReference inner
-  EqCodec _ inner -> hasReference inner
-  BimapCodec _ _ inner -> hasReference inner
-  CommentCodec _ inner -> hasReference inner
-  EitherCodec _ left right -> hasReference left || hasReference right
-  DiscriminatedUnionCodec _ _ choices -> any (hasReference . snd) choices
-  RequiredKeyCodec _ inner _ -> hasReference inner
-  OptionalKeyCodec _ inner _ -> hasReference inner
-  OptionalKeyWithDefaultCodec _ inner _ _ -> hasReference inner
-  OptionalKeyWithOmittedDefaultCodec _ inner _ _ -> hasReference inner
-  ApCodec fields field -> hasReference fields || hasReference field
+data CodecFeature = ReferenceFeature | MapFeature deriving (Eq)
+
+hasCodecFeature :: CodecFeature -> Set.Set Text -> Codec context input output -> Bool
+hasCodecFeature feature seen codec = case codec of
+  ReferenceCodec name inner ->
+    feature == ReferenceFeature ||
+      (Set.notMember name seen && hasCodecFeature feature (Set.insert name seen) inner)
+  ArrayOfCodec _ inner -> go inner
+  ObjectOfCodec _ inner -> go inner
+  MapCodec inner -> feature == MapFeature || go inner
+  HashMapCodec inner -> feature == MapFeature || go inner
+  EqCodec _ inner -> go inner
+  BimapCodec _ _ inner -> go inner
+  CommentCodec _ inner -> go inner
+  EitherCodec _ left right -> go left || go right
+  DiscriminatedUnionCodec _ _ choices -> any (go . snd) choices
+  RequiredKeyCodec _ inner _ -> go inner
+  OptionalKeyCodec _ inner _ -> go inner
+  OptionalKeyWithDefaultCodec _ inner _ _ -> go inner
+  OptionalKeyWithOmittedDefaultCodec _ inner _ _ -> go inner
+  ApCodec fields field -> go fields || go field
   _ -> False
+  where
+    go :: Codec context' input' output' -> Bool
+    go = hasCodecFeature feature seen
 
 definitionIds :: Set.Set Text -> Map.Map Text JSONSchema -> DefinitionIds
 definitionIds occupied definitions = Map.fromAscList (zip (Map.keys definitions) available)
@@ -556,12 +600,16 @@ decodeMap :: forall map key value output.
 decodeMap size inner = WriterT . withObject "Map" (\fields -> do
   entries <- liftParseJSON Nothing (runWriterT . decodeChecked inner)
     (const (fail "Expected object map keys")) (Object fields)
-  let preservesKeys encode = all (\key -> encode (Key.toText key) == key) (KeyMap.keys fields)
-      roundTrips = case (fromJSONKey @key, toJSONKey @key) of
-        (FromJSONKeyCoerce, ToJSONKeyText encode _) -> preservesKeys (encode . coerce)
-        (FromJSONKeyText decode, ToJSONKeyText encode _) -> preservesKeys (encode . decode)
-        _ -> False
-  pure (coerce (fmap fst entries), All (roundTrips && size entries == KeyMap.size fields) <> foldMap snd entries))
+  pure (coerce (fmap fst entries),
+    All (mapKeysRoundTrip @key fields && size entries == KeyMap.size fields) <> foldMap snd entries))
+
+mapKeysRoundTrip :: forall key. (FromJSONKey key, ToJSONKey key) => KeyMap.KeyMap Value -> Bool
+mapKeysRoundTrip fields = case (fromJSONKey @key, toJSONKey @key) of
+  (FromJSONKeyCoerce, ToJSONKeyText encode _) -> preservesKeys (encode . coerce)
+  (FromJSONKeyText decode, ToJSONKeyText encode _) -> preservesKeys (encode . decode)
+  _ -> False
+  where
+    preservesKeys encode = all (\key -> encode (Key.toText key) == key) (KeyMap.keys fields)
 
 -- Autodocodec emits root-relative references even when it emits their
 -- definitions inside properties or other subschemas.

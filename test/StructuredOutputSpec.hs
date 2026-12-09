@@ -5,9 +5,9 @@
 module StructuredOutputSpec (spec) where
 
 import Autodocodec
-  ( Bounds (..), Codec (EqCodec), HasCodec (..), JSONCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
+  ( Bounds (..), Codec (EqCodec), HasCodec (..), JSONCodec, ObjectCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
   , eitherCodec, integerWithBoundsCodec
-  , listCodec, literalTextCodec, mapCodec, mapToDecoder, mapToEncoder, named, object, optionalField', parseJSONVia
+  , listCodec, literalTextCodec, mapCodec, mapToDecoder, mapToEncoder, named, object, optionalField', optionalFieldWith', parseJSONVia
   , requiredField', requiredFieldWith', toJSONViaCodec, (.=)
   )
 import Autodocodec.Schema (validateAccordingTo)
@@ -367,8 +367,9 @@ spec = describe "structured output recipe" $ do
         it "rules out an array branch and preserves a shared named definition" $ do
           let checkSchema schema = do
                 checkDate schema
-                (_, definition) <- referencedDefinition schema ["properties", "flags", "items", "$ref"]
-                atKeys ["type"] definition `shouldBe` Just (JSON.String "boolean")
+                (flags, _) <- referencedDefinition schema ["properties", "flags", "$ref"]
+                (_, item) <- referencedDefinition schema ["$defs", flags, "items", "$ref"]
+                atKeys ["type"] item `shouldBe` Just (JSON.String "boolean")
           withReply path checkSchema 200 (envelope path "{\"kind\":\"2026-12-09\",\"flags\":[true]}") runItems
             `shouldReturn` Right (DateWithNamedItems [True])
 
@@ -396,6 +397,40 @@ spec = describe "structured output recipe" $ do
           `shouldBe` Just circleObject
     withReply path checkSchema 200 (envelope path "{\"choice\":{\"kind\":\"circle\"}}")
       (runGenerate @LiteralWithImpossibleBranch) `shouldReturn` Right LiteralWithImpossibleBranch
+
+  forM_ [("/api/chat", runChat @DateWithDiscardedDefinition, runChat @DateWithLiveDefinition),
+         ("/api/generate", runGenerate @DateWithDiscardedDefinition, runGenerate @DateWithLiveDefinition)] $
+    \(path, runDiscarded, runLive) -> describe ("definition reachability for " ++ show path) $ do
+      it "discards an unsatisfiable definition after the literal selects another branch" $ do
+        let checkSchema schema = do
+              atKeys ["properties", "kind", "const"] schema `shouldBe` Just (JSON.String "2026-12-09")
+              atKeys ["$defs"] schema `shouldBe` Nothing
+        withReply path checkSchema 200 (envelope path "{\"kind\":\"2026-12-09\"}") runDiscarded
+          `shouldReturn` Right DateWithDiscardedDefinition
+
+      it "rejects the same definition when a sibling field still references it" $
+        expectSchemaRejection runLive
+
+  forM_ [("/api/chat", runChat @CanonicalMapLiteral, runChat @AliasingMapLiteral,
+          runChat @AmbiguousMapLiteral, runChat @MixedMapLiteral),
+         ("/api/generate", runGenerate @CanonicalMapLiteral, runGenerate @AliasingMapLiteral,
+          runGenerate @AmbiguousMapLiteral, runGenerate @MixedMapLiteral)] $
+    \(path, runCanonical, runAliasing, runAmbiguous, runMixed) ->
+      describe ("map key validity in literal proofs for " ++ show path) $ do
+        it "advertises and decodes a literal with canonical map keys" $ do
+          let checkSchema schema =
+                atKeys ["properties", "choice", "const"] schema `shouldBe` Just (mapLiteral "sky")
+          withReply path checkSchema 200 (envelope path "{\"choice\":{\"sky\":\"cloud\"}}") runCanonical
+            `shouldReturn` Right CanonicalMapLiteral
+
+        it "rejects an alias in the selected branch without choosing the fallback" $
+          expectSchemaRejection runAliasing
+
+        it "counts a branch with aliasing keys when testing disjointness" $
+          expectSchemaRejection runAmbiguous
+
+        it "checks map keys even when the map value codec contains a reference" $
+          expectSchemaRejection runMixed
 
   it "rejects a value-key map before dispatching Chat" $
     expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
@@ -777,7 +812,7 @@ instance HasCodec DateWithNamedItems where
   codec = object "Date beside named flag items" $
     DateWithNamedItems <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
       <* (requiredFieldWith' "kind" (disjointEitherCodec calendarBranches namedFlagItems) .= const dateChoice)
-      <*> (requiredFieldWith' "flags" namedFlagItems .= dateFlags)
+      <*> (requiredFieldWith' "flags" (named "Flags" namedFlagItems) .= dateFlags)
 
 data AmbiguousDateWithNamedItems = AmbiguousDateWithNamedItems deriving (Eq, Show)
 
@@ -804,6 +839,29 @@ namedFlagItems = listCodec namedFlag
 dateChoice :: Either (Either Day TimeOfDay) a
 dateChoice = Left (Left (fromGregorian 2026 12 9))
 
+data DateWithDiscardedDefinition = DateWithDiscardedDefinition deriving (Eq, Show)
+
+instance HasCodec DateWithDiscardedDefinition where
+  codec = object "Date beside a dead definition" (dateBesideDefinition DateWithDiscardedDefinition)
+
+data DateWithLiveDefinition = DateWithLiveDefinition deriving (Eq, Show)
+
+instance HasCodec DateWithLiveDefinition where
+  codec = object "Date beside a live definition" $
+    dateBesideDefinition DateWithLiveDefinition
+      <* (optionalFieldWith' "stillUsed" impossibleDefinition .= const Nothing)
+
+dateBesideDefinition :: a -> ObjectCodec a a
+dateBesideDefinition result =
+  result <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
+    <* (requiredFieldWith' "kind" (eitherCodec (codec @Day) impossibleDefinition)
+          .= const (Left (fromGregorian 2026 12 9)))
+
+impossibleDefinition :: JSONCodec (Text, Bool)
+impossibleDefinition = named "Impossible" $ object "Impossible" $
+  (,) <$> (requiredFieldWith' "key" (literalTextCodec "circle") .= fst)
+      <*> (requiredFieldWith' "key" (codec @Bool) .= snd)
+
 newtype NestedWireUnion = NestedWireUnion (Either (Either Day TimeOfDay) Bool)
   deriving (Eq, Show)
 
@@ -829,6 +887,44 @@ instance FromJSONKey FoldedKey where
 
 instance ToJSONKey FoldedKey where
   toJSONKey = toJSONKeyText (\(FoldedKey key) -> key)
+
+data CanonicalMapLiteral = CanonicalMapLiteral deriving (Eq, Show)
+
+instance HasCodec CanonicalMapLiteral where
+  codec = intersectMapLiteral "sky" mapLiteralBranches (Left canonicalMap) CanonicalMapLiteral
+
+data AliasingMapLiteral = AliasingMapLiteral deriving (Eq, Show)
+
+instance HasCodec AliasingMapLiteral where
+  codec = intersectMapLiteral "SKY" mapLiteralBranches (Left canonicalMap) AliasingMapLiteral
+
+data AmbiguousMapLiteral = AmbiguousMapLiteral deriving (Eq, Show)
+
+instance HasCodec AmbiguousMapLiteral where
+  codec = intersectMapLiteral "SKY" (disjointEitherCodec (codec @(Map.Map FoldedKey Text)) (codec @JSON.Value))
+    (Right (mapLiteral "SKY")) AmbiguousMapLiteral
+
+data MixedMapLiteral = MixedMapLiteral deriving (Eq, Show)
+
+instance HasCodec MixedMapLiteral where
+  codec = intersectMapLiteral "SKY" (mapCodec (eitherCodec (codec @Text) namedFlag))
+    (Left <$> canonicalMap) MixedMapLiteral
+
+intersectMapLiteral :: JSON.Key -> JSONCodec b -> b -> a -> JSONCodec a
+intersectMapLiteral key constraint sample result = object "Intersected map literal" $
+  result <$ (requiredFieldWith' "choice" literal .= const (mapLiteral key))
+         <* (requiredFieldWith' "choice" constraint .= const sample)
+  where
+    literal = EqCodec (mapLiteral key) codec :: JSONCodec JSON.Value
+
+mapLiteralBranches :: JSONCodec (Either (Map.Map FoldedKey Text) JSON.Value)
+mapLiteralBranches = eitherCodec codec codec
+
+mapLiteral :: JSON.Key -> JSON.Value
+mapLiteral key = JSON.object [key JSON..= JSON.String "cloud"]
+
+canonicalMap :: Map.Map FoldedKey Text
+canonicalMap = Map.singleton (FoldedKey "sky") "cloud"
 
 newtype OrderedMaps = OrderedMaps (Either (Map.Map FoldedKey Text) (Map.Map Text Text))
   deriving (Eq, Show)
