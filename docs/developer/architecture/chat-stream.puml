@@ -1,0 +1,62 @@
+@startuml
+title Streaming Chat through the public Client
+skinparam defaultFontName DejaVu Sans
+hide footbox
+
+actor Caller
+participant "Ollama.Native.Client" as Client
+participant "Ollama.Native.Operations" as API
+participant "Selected Ollama endpoint" as Ollama
+
+Caller -> API: prepareChatStream destination input
+API --> Caller: PreparedStream ChatPart ChatFinal
+
+group Inside withClient
+  Caller -> Client: runStreamWithTerminal client prepared onPart onFinal
+  Client -> API: streamRequest prepared
+  API --> Client: RequestHead and BodyBytes
+  Client -> Client: routeRequest selects origin and credentials
+  opt Routing succeeds
+    Client -> Ollama: POST /api/chat (stream: true)
+  end
+  opt Response headers received
+    Ollama --> Client: HTTP status and headers
+    Client -> API: streamResponse prepared status
+    API --> Client: Record decoder for HTTP 200, or UnexpectedStatus
+  end
+
+  opt Status accepted and body encoding supported
+    loop Until Terminal, Stop or failure
+      opt More bytes needed
+        Client -> Client: timedRead waits for body input
+        Ollama --> Client: NDJSON body bytes (or EOF)
+      end
+      Client -> Client: frameNext extracts one record\n(finishFraming at EOF)
+      opt Nonblank record available
+        Client -> API: Apply the selected decoder to the record
+        API --> Client: Progress ChatPart, Terminal ChatFinal, or ProtocolError
+        alt Progress
+          Client -> Caller: onPart part
+          Caller --> Client: Continue or Stop
+        else Terminal
+          Client -> Caller: onFinal final (once)
+          Caller --> Client: Handler result
+        else ProtocolError
+          Client -> Client: Record decode failure
+        end
+      end
+    end
+  end
+
+  Client -> Client: Release acquired response and connection
+  alt Terminal handler and release succeed
+    Client --> Caller: Right (Completed handlerResult)
+  else Stop and release succeeds
+    Client --> Caller: Right Stopped
+  else Classified execution or release failure
+    Client --> Caller: Left ClientError
+  else External asynchronous exception
+    Client --> Caller: Propagate exception
+  end
+end
+@enduml

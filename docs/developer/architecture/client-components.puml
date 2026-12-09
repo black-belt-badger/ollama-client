@@ -1,0 +1,24 @@
+@startuml
+!include <C4/C4_Component>
+
+title Ollama Client execution (C4 component view)
+skinparam defaultFontName DejaVu Sans
+LAYOUT_TOP_DOWN()
+AddRelTag("compile-time", $lineStyle=DashedLine())
+UpdateElementStyle("external_system", $bgColor="#565D68", $fontColor="#FFFFFF")
+
+Container_Boundary(process, "Caller process") {
+  Component(caller, "Caller", "Application code", "Selects the destination and handles the result")
+  Component(client, "Ollama.Native.Client", "ollama-client", "Routes and executes prepared operations")
+  Component(api, "Ollama.Native.Operations", "ollama-api", "Prepares request bytes and supplies response rules")
+}
+
+System_Ext(local, "Configured Ollama server", "Local by default")
+System_Ext(cloud, "Ollama Cloud", "ollama.com")
+
+Rel_D(caller, client, "Executes operation", "withClient and an executor")
+Rel_D(caller, api, "Prepares operation", "prepareChatStream")
+Rel_R(client, api, "Depends on API contracts", "Compile time", $tags="compile-time")
+Rel_D(client, local, "Sends prepared request", "HTTP or HTTPS")
+Rel_D(client, cloud, "Sends request with bearer", "HTTPS")
+@enduml

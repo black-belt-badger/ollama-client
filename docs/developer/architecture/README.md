@@ -6,6 +6,75 @@ package supplies the request head, encoded payload and status-selected
 interpreter. The Client manages HTTP and TLS, permissions, deadlines and
 cleanup.
 
+## Execution boundary
+
+![C4 component view of the caller process, API and Client libraries, and Ollama endpoints](client-components.svg)
+
+[Open the component diagram](client-components.svg) · [PlantUML source](client-components.puml)
+
+The caller prepares an operation with `Ollama.Native.Operations` and runs it
+through `Ollama.Native.Client` inside `withClient`. Both libraries run in the
+caller's process. The dashed Client-to-API arrow shows the compile-time
+dependency on the API's prepared types and contracts.
+
+For `ConfiguredServer` Chat, the API specifies `ConfiguredByExecutor`.
+The Client uses the configured origin and its credential policy.
+`localConfig` defaults to `http://127.0.0.1:11434`. For `OllamaCloud` Chat,
+the API specifies `DirectCloudBearer`. The Client uses `https://ollama.com`
+and requires a credential configured with `setCloudBearer`.
+See the pinned [API request metadata and identity contract](https://github.com/black-belt-badger/ollama-api/blob/c1cb4a9c6287ba3976c48261fe85cd6bf2853857/docs/user/public-api-guide.md#read-request-metadata).
+
+## Streaming Chat
+
+![Sequence diagram for preparing, dispatching, decoding, and handling streamed Chat](chat-stream.svg)
+
+[Open the sequence diagram](chat-stream.svg) · [PlantUML source](chat-stream.puml)
+
+`prepareChatStream` pairs the `POST /api/chat` request with its response
+contract. The Client sends the body from `streamRequest`, passes the actual
+status to `streamResponse`, and checks the response encoding before reading
+the body. `Ollama.Native.Client.Stream` uses `Ollama.Native.Framing` to split
+bounded NDJSON records and applies the selected decoder to each nonblank
+record. See the pinned [API streaming Chat contract](https://github.com/black-belt-badger/ollama-api/blob/c1cb4a9c6287ba3976c48261fe85cd6bf2853857/docs/user/public-api-guide.md#display-the-same-answer-a-piece-at-a-time).
+
+- **Completion.** A terminal record supplies `ChatFinal`, which can carry a
+  final delta. `runStreamWithTerminal` invokes the terminal handler once and
+  returns its result in `Right (Completed result)` after successful
+  release. `runStream` returns the `ChatFinal` in `Completed`.
+- **Caller-requested stop.** Each progress callback handles one `ChatPart`
+  before the Client processes more bytes. `Continue` resumes the loop.
+  `Stop` discards buffered data, skips further reads and callbacks, and
+  returns `Right Stopped` after successful release. Ollama may continue
+  processing the request after the Client closes the response.
+- **Failure.** An unexpected status leaves the body unread. EOF without a
+  terminal record yields `IncompleteStream`. Classified routing, transport,
+  protocol, synchronous callback and cleanup failures return
+  `Left ClientError`. The Client preserves an earlier failure if release
+  also fails. External asynchronous exceptions propagate after cleanup.
+
+See the [streaming recipes](../../user/cookbook.md#stream-an-answer) and
+[typed failure handling](../../user/cookbook.md#handle-typed-failures) for
+caller examples.
+
+### Regenerate the diagrams
+
+Use [PlantUML 1.2026.8](https://github.com/plantuml/plantuml/releases/tag/v1.2026.8),
+Java, Graphviz (`dot`), and DejaVu Sans fonts.
+The C4 macros come from PlantUML's bundled standard library. Set
+`PLANTUML_JAR` to the JAR's path and run from the repository root.
+
+```sh
+java -Djava.awt.headless=true -jar "$PLANTUML_JAR" -failfast2 -nometadata -tsvg \
+  docs/developer/architecture/client-components.puml \
+  docs/developer/architecture/chat-stream.puml
+```
+
+Open the two SVGs from this page and include the updated SVGs with their
+sources. The [local verifier](../../../CONTRIBUTING.md#local-verification)
+checks the links in the checkout and both source archives.
+
+## Prepared operation inventory
+
 | Prepared operation | Configured-server identity | Cloud identity | Builders (prefix each with `prepare`) |
 | --- | --- | --- | --- |
 | Single | ConfiguredByExecutor | | BlobHead, Copy, Create, Delete, EmbedWithRunner, LegacyEmbeddings, ModelRecommendations, NativeChat, NativeGenerate, NativePS, NativeSystemOne, PS, Pull, Push, Root, RootHead, Show, ShowDiscovery, Status, TagsHead, Version, VersionHead |

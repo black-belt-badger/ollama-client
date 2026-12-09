@@ -27,6 +27,8 @@ extra-doc-files:
   - .agents/present.md
   - docs/*.md
   - docs/developer/architecture/*.md
+  - docs/developer/architecture/*.puml
+  - docs/developer/architecture/*.svg
   - docs/developer/requirements/*.md
   - docs/user/*.md
   - docs/user/*.html
