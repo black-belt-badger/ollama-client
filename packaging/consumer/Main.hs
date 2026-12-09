@@ -4,6 +4,9 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import qualified Data.Aeson as JSON
+import Data.Aeson ((.=))
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import qualified Data.ByteString as BS
 import Fixture
 import qualified Ollama.Native.Client as Client
@@ -16,6 +19,29 @@ import System.IO.Temp (withSystemTempFile)
 main :: IO ()
 main = do
   model <- fixtureModel
+  let preview status response = withHttp (servePreview status response) $ \port -> do
+        cfg <- localAt port
+        Client.withClient cfg $ \client -> do
+          seen <- newIORef []
+          result <- Examples.live client (helloInput model) $ \part -> do
+            modifyIORef' seen (chatContent part :)
+            pure Client.Stop
+          chunks <- readIORef seen
+          pure (result, chunks)
+  (stopped, chunks) <- preview 200 (BS.concat chatChunks)
+  case stopped of
+    Right Client.Stopped -> assert (chunks == ["Hel"]) "expected only the first Chat delta"
+    _ -> fail "expected caller-requested stop"
+  (completed, finalChunks) <- preview 200 (chatTerminalFixture <> "\n")
+  case completed of
+    Right (Client.Completed final) ->
+      assert (null finalChunks && chatContent (finalMessage final) == "lo!") "wrong terminal-only preview"
+    _ -> fail "expected terminal-only completion"
+  (refusedPreview, failedChunks) <- preview 503 ""
+  case refusedPreview of
+    Left err -> assert (null failedChunks && Client.failure err == Client.UnexpectedStatus 503)
+      "wrong preview failure"
+    Right _ -> fail "preview accepted HTTP 503"
   _ <- checked "documented limits" Examples.longerStartup
   withHttp serveStructured $ \port -> localAt port >>= \cfg -> Client.withClient cfg $ \client -> do
     chat <- Structured.chatObservation client model >>= checked "structured Chat example"
@@ -53,6 +79,13 @@ main = do
   putStrLn "Installed Client archive examples passed"
   where
     assert valid label = unless valid (fail label)
+    servePreview status response peer = do
+      request <- readRequest peer
+      let message = JSON.object ["role" .= ("user" :: String), "content" .= ("Say hello" :: String)]
+          expected = JSON.object ["model" .= ("fixture" :: String), "messages" .= [message], "stream" .= True]
+      assert (wireMethod request == "POST" && wireTarget request == "/api/chat"
+              && JSON.decodeStrict' (wireBody request) == Just expected) "wrong preview request"
+      sendResponse peer status response
     serveStructured peer = do
       request <- readRequest peer
       case wireTarget request of

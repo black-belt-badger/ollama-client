@@ -2,6 +2,28 @@
 
 Start with the [Chat walkthrough](public-client-guide.md#run-chat-offline). The [shared examples](../../examples/OllamaExamples.hs) use the same public request preparation and scoped execution.
 
+## Test a downstream streaming caller offline
+
+The installed-package consumer in `packaging/consumer/Main.hs` runs the
+same streaming Chat recipe against three scripted HTTP responses. Configure
+a Client with the fixture's loopback origin and call `Examples.live` just
+as you would with a running Ollama server. The server checks the method,
+path and decoded JSON body before replying, so changing the prompt, model
+or streaming flag breaks the test even if the canned reply still fits.
+
+| Server reply | What the caller observes |
+| --- | --- |
+| A terminal Chat record immediately | Completion with the final message and zero progress callbacks |
+| HTTP 503 | A typed status failure and zero progress callbacks |
+| A progress record followed by a terminal record | The callback sees the first text fragment, returns Stop, and the caller receives Stopped |
+
+Run `./tools/verify-release` from the checkout to exercise the consumer
+against both installed source archives. The loopback fixture in `test/Fixture.hs`
+handles socket setup and HTTP framing. That setup is the cost of checking
+the actual wire request. For application-only tests of a verdict parser or
+a UI action, passing the Chat operation as an argument can be enough.
+These three transport-facing cases use the public Client directly.
+
 ## Decode structured output
 
 Use `runStructuredChat` or `runStructuredGenerate` for a single reply.
