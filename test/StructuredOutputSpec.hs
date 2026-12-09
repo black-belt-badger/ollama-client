@@ -363,6 +363,13 @@ spec = describe "structured output recipe" $ do
     withReply path checkSchema 200 (envelope path "true") (runChat @NestedWireUnion)
       `shouldReturn` Right (NestedWireUnion (Right True))
 
+  it "discards an unsatisfiable branch when an enclosing literal selects its sibling" $ do
+    let path = "/api/generate"
+        checkSchema schema = atKeys ["properties", "choice", "const"] schema
+          `shouldBe` Just circleObject
+    withReply path checkSchema 200 (envelope path "{\"choice\":{\"kind\":\"circle\"}}")
+      (runGenerate @LiteralWithImpossibleBranch) `shouldReturn` Right LiteralWithImpossibleBranch
+
   it "rejects a value-key map before dispatching Chat" $
     expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
 
@@ -690,6 +697,20 @@ instance HasCodec NestedObjectUnion where
         (disjointEitherCodec (requiredFieldWith' "kind" (codec @Day))
                              (requiredFieldWith' "kind" (codec @TimeOfDay)))
         (requiredFieldWith' "kind" (literalTextCodec "circle"))
+
+data LiteralWithImpossibleBranch = LiteralWithImpossibleBranch deriving (Eq, Show)
+
+instance HasCodec LiteralWithImpossibleBranch where
+  codec = object "Literal with an impossible alternative" $
+    LiteralWithImpossibleBranch <$ (requiredFieldWith' "choice" literal .= const circleObject)
+                                <* (requiredFieldWith' "choice" branches .= const (Right "circle"))
+    where
+      literal = EqCodec circleObject codec :: JSONCodec JSON.Value
+      branches = object "Object branches" $
+        disjointEitherCodec impossible (requiredFieldWith' "kind" (literalTextCodec "circle"))
+      impossible = (,)
+        <$> (requiredFieldWith' "kind" (literalTextCodec "circle") .= fst)
+        <*> (requiredFieldWith' "kind" (codec @Bool) .= snd)
 
 data NestedDateUnion = NestedDateUnion deriving (Eq, Show)
 

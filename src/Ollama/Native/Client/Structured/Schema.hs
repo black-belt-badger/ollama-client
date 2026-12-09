@@ -106,10 +106,11 @@ valueSchema codec = case codec of
 objectSchema :: ObjectCodec input output -> SchemaProjection ObjectSchema
 objectSchema codec = do
   (schema, checks) <- projectObject codec
-  literals <- lift (traverse exactIntersection checks)
-  pure (replaceFieldChecks (Map.mapMaybe id literals) schema)
+  pure (replaceFieldChecks (Map.mapMaybe exactIntersection checks) schema)
 
 data FieldCheck = FieldCheck JSONSchema (Maybe (Value -> Bool))
+
+data LiteralIntersection = MatchingLiteral Value | EmptyIntersection Value
 
 type FieldChecks = Map.Map Text (NonEmpty FieldCheck)
 
@@ -150,25 +151,39 @@ projectField key presence field doc = do
 -- A codec's schema may omit a parser constraint. When the property codecs
 -- can be checked directly, use their actual union semantics to prove a
 -- repeated-property literal. Leave references to the conservative matcher.
-exactIntersection :: NonEmpty FieldCheck -> Maybe (Maybe Value)
+exactIntersection :: NonEmpty FieldCheck -> Maybe LiteralIntersection
 exactIntersection checks = case nubOrd [stripComments schema | FieldCheck schema _ <- toList checks] of
-  _ : _ : _ -> case (listToMaybe [value | FieldCheck schema _ <- toList checks
-                                       , ValueSchema value <- [stripComments schema]],
-                      traverse (\(FieldCheck _ matcher) -> matcher) checks) of
-    (Just literal, Just matchers) -> Just literal <$ guard (all ($ literal) matchers)
-    _ -> pure Nothing
-  _ -> pure Nothing
-  where
-    stripComments (CommentSchema _ schema) = stripComments schema
-    stripComments schema = schema
+  _ : _ : _ -> do
+    literal <- listToMaybe [value | FieldCheck schema _ <- toList checks
+                                  , ValueSchema value <- [stripComments schema]]
+    matchers <- traverse (\(FieldCheck _ matcher) -> matcher) checks
+    pure (if all ($ literal) matchers then MatchingLiteral literal else EmptyIntersection literal)
+  _ -> Nothing
 
-replaceFieldChecks :: Map.Map Text Value -> ObjectSchema -> ObjectSchema
+stripComments :: JSONSchema -> JSONSchema
+stripComments = snd . schemaComments
+
+schemaComments :: JSONSchema -> ([Text], JSONSchema)
+schemaComments (CommentSchema comment inner) =
+  let (comments, field) = schemaComments inner in (comment : comments, field)
+schemaComments field = ([], field)
+
+replaceFieldChecks :: Map.Map Text LiteralIntersection -> ObjectSchema -> ObjectSchema
 replaceFieldChecks literals schema = case schema of
   ObjectKeySchema key presence field doc ->
-    ObjectKeySchema key presence (maybe field (keepComments field . ValueSchema) (Map.lookup key literals)) doc
+    ObjectKeySchema key presence (maybe field (replace field) (Map.lookup key literals)) doc
   ObjectAllOfSchema fields -> ObjectAllOfSchema (replaceFieldChecks literals <$> fields)
   _ -> schema
   where
+    replace field (MatchingLiteral value) = keepComments field (ValueSchema value)
+    replace field (EmptyIntersection value)
+      | stripComments field == literal = field
+      -- Keep the literal alongside an impossible check. Normalization fails
+      -- if this property reaches rendering, but an enclosing literal can
+      -- still select another branch and discard the unsatisfiable one.
+      | otherwise = keepComments field (OneOfSchema (literal :| [literal]))
+      where
+        literal = ValueSchema value
     keepComments (CommentSchema comment field) = CommentSchema comment . keepComments field
     keepComments _ = id
 
@@ -332,7 +347,7 @@ renderFields ids fields = do
 -- can represent the intersection exactly if every other check accepts it.
 normalizeProperty :: NonEmpty JSONSchema -> Maybe JSONSchema
 normalizeProperty checks = do
-  let (comments, fields) = unzip (map stripComments (NonEmpty.toList checks))
+  let (comments, fields) = unzip (map schemaComments (NonEmpty.toList checks))
   normalized <- case nubOrd (filter (/= AnySchema) fields) of
     [] -> pure AnySchema
     [single] -> pure single
@@ -341,10 +356,6 @@ normalizeProperty checks = do
       guard (all ((== Just True) . literalMatches literal) multiple)
       pure (ValueSchema literal)
   pure (foldr CommentSchema normalized (concat comments))
-  where
-    stripComments (CommentSchema comment inner) =
-      let (comments, field) = stripComments inner in (comment : comments, field)
-    stripComments field = ([], field)
 
 -- Check the finite literal against the codec schema. Treat references as
 -- unknown here so a recursive definition cannot make this check diverge.
