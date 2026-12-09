@@ -3,6 +3,6 @@ compiler: ghc-9.12.4
 require-stack-version: "== 3.11.1"
 extra-deps:
   - git: https://github.com/black-belt-badger/ollama-api.git
-    commit: c1cb4a9c6287ba3976c48261fe85cd6bf2853857
+    commit: 2abdd0d9ec17dcfbf286960f5a681fd9d97221b6
 packages:
   - ../..
