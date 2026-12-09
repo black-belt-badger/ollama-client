@@ -44,7 +44,11 @@ archives and the Cabal archive build in the checkout.
 
 The verifier checks both Hpack manifests before Stack loads the respective
 projects. It runs seeded offline tests with `HSPEC_*` settings and
-`.hspec` files disabled, verifies the API builder inventory
+`.hspec` files disabled. It invokes the checkout suite directly so Stack's
+local test arguments cannot skip execution, and records the QuickCheck
+results in `checkout-tests.log`. Run `./tools/check-test-isolation` to replay
+release verification under local Stack and Hspec settings that request a
+dry run or filter the suite. The verifier checks the API builder inventory
 against the locked API unit, and checks checkout links and rendered Haddock.
 It stages fresh Cabal and Stack `sdist` archives after checking gzip and TAR
 integrity, the Cabal inventory and checkout file bytes. The Cabal inventory
@@ -54,9 +58,10 @@ generate Haddock, copy and register the library. It compiles and runs the
 independent example consumer with the locked API, compiles the live recipe,
 and exercises negative probes for installed hidden modules.
 
-Edit the user guides in Markdown. Haddock links to a pinned GitHub revision.
-The same guides ship in the package for offline reading. When updating a
-reader link, verify its pinned destination and the shipped Markdown heading.
+Edit the user guides in Markdown. Haddock links to a pinned GitHub revision
+and to the shipped offline Chat guide. Keep the pinned guide commit in the
+history of the delivered revision. When updating a reader link, verify its
+pinned destination and the shipped Markdown heading.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
 cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories

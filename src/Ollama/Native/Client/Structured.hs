@@ -7,19 +7,18 @@ module Ollama.Native.Client.Structured
   , runStructuredGenerate
   ) where
 
-import Autodocodec (HasCodec (codec), parseJSONVia)
+import Autodocodec (HasCodec (codec))
 import Data.Aeson (Key, Value, encode)
 import Data.Aeson.Decoding (toEitherValue)
 import Data.Aeson.Decoding.ByteString (bsToTokens)
 import Data.Aeson.Decoding.Tokens (TkArray (..), TkRecord (..), Tokens (..))
-import Data.Aeson.Types (parseMaybe)
 import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
 import qualified Data.Set as Set
 import Data.Text (Text)
 import Data.Text.Encoding (encodeUtf8)
 import Ollama.Native.Client.Runtime (Client, ClientError, runSingle)
-import Ollama.Native.Client.Structured.Schema (checkMapKeys, deriveSchema)
+import Ollama.Native.Client.Structured.Schema (decodeWithMapChecks, deriveSchema)
 import Ollama.Native.Contracts
 import Ollama.Native.Operations (PreparedSingle, prepareChat, prepareGenerate)
 
@@ -72,7 +71,7 @@ runStructured client content prepare =
           Nothing -> Left StructuredContentDecodeFailed
           Just value -> Right value
   where
-    decodeContent = parseMaybe (parseJSONVia (checkMapKeys (codec @a)))
+    decodeContent = decodeWithMapChecks (codec @a)
     checkedSchema = do
       schema <- deriveSchema (codec @a)
       either (const Nothing) Just (validateObject (Lazy.toStrict (encode schema)))

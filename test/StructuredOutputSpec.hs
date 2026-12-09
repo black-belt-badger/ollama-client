@@ -7,7 +7,7 @@ module StructuredOutputSpec (spec) where
 import Autodocodec
   ( Bounds (..), Codec (EqCodec), HasCodec (..), JSONCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
   , eitherCodec, integerWithBoundsCodec
-  , listCodec, literalTextCodec, mapToDecoder, mapToEncoder, named, object, optionalField', parseJSONVia
+  , listCodec, literalTextCodec, mapCodec, mapToDecoder, mapToEncoder, named, object, optionalField', parseJSONVia
   , requiredField', requiredFieldWith', toJSONViaCodec, (.=)
   )
 import Autodocodec.Schema (validateAccordingTo)
@@ -362,6 +362,24 @@ spec = describe "structured output recipe" $ do
     reply "{\"SKY\":\"cloud\"}" `shouldReturn` Right (Map.singleton (CaseInsensitiveKey "SKY") "cloud")
     reply "{\"sky\":\"cloud\",\"SKY\":\"rain\"}" `shouldReturn` Left Client.StructuredContentDecodeFailed
 
+  forM_ [("/api/chat", runChat @OrderedMaps, runChat @DisjointMaps),
+         ("/api/generate", runGenerate @OrderedMaps, runGenerate @DisjointMaps)] $
+    \(path, ordered, disjoint) -> describe ("map keys in codec unions for " ++ show path) $ do
+      let reply text = withReply path (const (pure ())) 200 (envelope path text)
+      it "rejects invalid keys in the preferred branch and preserves a genuine fallback" $ do
+        reply "{\"sky\":\"cloud\",\"SKY\":\"cloud\"}" ordered
+          `shouldReturn` Left Client.StructuredContentDecodeFailed
+        reply "{\"sky\":\"cloud\"}" ordered
+          `shouldReturn` Right (OrderedMaps (Left (Map.singleton (FoldedKey "sky") "cloud")))
+        reply "{\"SKY\":\"rain\"}" ordered
+          `shouldReturn` Right (OrderedMaps (Right (Map.singleton "SKY" "rain")))
+
+      it "checks disjointness before rejecting a branch's invalid keys" $ do
+        reply "{\"maps\":{\"sky\":\"cloud\",\"SKY\":\"cloud\"}}" disjoint
+          `shouldReturn` Left Client.StructuredContentDecodeFailed
+        reply "{\"maps\":{\"SKY\":\"rain\"}}" disjoint
+          `shouldReturn` Right (DisjointMaps (Right (Map.singleton "SKY" "rain")))
+
   it "accepts a caller-supplied array schema for a value-key map" $ do
     let path = "/api/chat"
         schema = JSON.object ["type" JSON..= JSON.String "array"]
@@ -607,6 +625,22 @@ instance FromJSONKey FoldedKey where
 
 instance ToJSONKey FoldedKey where
   toJSONKey = toJSONKeyText (\(FoldedKey key) -> key)
+
+newtype OrderedMaps = OrderedMaps (Either (Map.Map FoldedKey Text) (Map.Map Text Text))
+  deriving (Eq, Show)
+
+instance HasCodec OrderedMaps where
+  codec = dimapCodec OrderedMaps (\(OrderedMaps result) -> result) $
+    eitherCodec (mapCodec (literalTextCodec "cloud")) codec
+
+newtype DisjointMaps = DisjointMaps (Either (Map.Map FoldedKey Text) (Map.Map Text Text))
+  deriving (Eq, Show)
+
+instance HasCodec DisjointMaps where
+  codec = dimapCodec DisjointMaps (\(DisjointMaps result) -> result) $
+    object "Disjoint maps" $ disjointEitherCodec
+      (requiredFieldWith' "maps" (mapCodec (literalTextCodec "cloud")))
+      (requiredField' "maps")
 
 newtype CaseInsensitiveKey = CaseInsensitiveKey Text
   deriving (Show, JSON.FromJSON, JSON.ToJSON)

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+cat > "$scratch/stack.yaml" <<'YAML'
+build:
+  test-arguments:
+    additional-args: ["--dry-run"]
+YAML
+
+STACK_CONFIG="$scratch/stack.yaml" STACK_GLOBAL_CONFIG="$scratch/stack.yaml" \
+  HSPEC_MATCH=nonexistent-release-spec HSPEC_SKIP=structured HSPEC_DRY_RUN=yes \
+  "$script_dir/verify-release" "$@"

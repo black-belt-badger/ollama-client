@@ -27,10 +27,11 @@ available. One-sided integer bounds fail schema preparation before dispatch.
 Repeated property checks can use a literal
 that satisfies all their constraints, with each required key emitted once.
 Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
-Disjoint codecs still require exactly one successful decode. Object maps
-with total text key decoders require a lossless round trip for each generated
-key and reject collisions under the map's key equality. Maps with value keys or partial
-object key decoders require explicit `SchemaFormat`,
+Disjoint codecs still require exactly one successful decode. The codec
+selects the branch before Client applies map key checks. Object maps with
+total text key decoders require a lossless round trip for each generated
+key and reject collisions under the map's key equality. Maps with value
+keys or partial object key decoders require explicit `SchemaFormat`,
 which also handles runtime-selected fields. Schema derivation and generated
 content decoding sit outside Client admission and the invocation timeout.
 The [structured-output follow-up](https://github.com/black-belt-badger/ollama-client/issues/60)

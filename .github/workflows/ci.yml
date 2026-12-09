@@ -76,4 +76,10 @@ jobs:
       - name: Verify source package and archive consumers
         env:
           EXPECTED_SHA: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}
-        run: ./tools/verify-release ${{ matrix.ghc }}
+          VERIFY_GHC: ${{ matrix.ghc }}
+        run: |
+          if [[ "$VERIFY_GHC" == 9.10.3 ]]; then
+            ./tools/check-test-isolation "$VERIFY_GHC"
+          else
+            ./tools/verify-release "$VERIFY_GHC"
+          fi

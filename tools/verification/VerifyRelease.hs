@@ -76,7 +76,10 @@ verifyRelease args = do
   checkPackage ["archive-fixtures"]
   checkCabalProjectIsolation candidate
   callProcess "cabal" ["check"]
-  stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "--ghc-options=" ++ unwords warnings, "--ta", unwords hspecOptions]
+  stack ["build", "--test", "--no-run-tests", "--no-copy-bins", "--haddock",
+    "--no-haddock-deps", "--no-haddock-hyperlink-source", "--ghc-options=" ++ unwords warnings]
+  dist <- askStack ["path", "--dist-dir"]
+  runCheckoutTests (candidate </> "checkout-tests.log") (root </> dist </> "build/client-spec/client-spec")
   docRoot <- askStack ["--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "path", "--local-doc-root"]
   checkPackage ["haddock", docRoot </> "ollama-client-0.1.0.0"]
   readProcess "stack" (stackArgs ++ ["ls", "dependencies", "json"]) ""
@@ -118,6 +121,17 @@ supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
 
 hspecOptions :: [String]
 hspecOptions = ["--ignore-dot-hspec", "--fail-on=empty", "--seed=9124"]
+
+-- Stack appends test arguments from its local configuration. Invoke the
+-- executable ourselves so Hspec receives only the release verifier's options.
+runCheckoutTests :: FilePath -> FilePath -> IO ()
+runCheckoutTests logPath suite = do
+  (status, out, err) <- readProcessWithExitCode suite ("--format=specdoc" : hspecOptions) ""
+  writeFile logPath (out ++ err)
+  putStr (out ++ err)
+  unless (status == ExitSuccess) (fail ("Checkout Client suite failed: " ++ logPath))
+  -- Dry-run mode can report the expected example count with success.
+  unless ("+++ OK, passed" `isInfixOf` out) (fail ("Checkout suite produced no QuickCheck results: " ++ logPath))
 
 cabalInventory :: IO [FilePath]
 cabalInventory = map normalise . lines <$> readProcess "cabal" ["sdist", "--ignore-project", "--list-only"] ""
