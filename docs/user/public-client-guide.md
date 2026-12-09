@@ -10,12 +10,19 @@ needs no Ollama process, downloaded model or credentials.
 
 From the root of a Git checkout, use the locked default plan with
 GHC 9.10.3, Stack 3.11.1 and Hpack 0.39.6 on your path. The first run may
-download build dependencies.
+download build dependencies. These commands use Bash and clear inherited
+Hspec settings for the recipe.
 
-```sh
-stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write test \
-  ollama-client:test:client-spec --run-tests --rerun-tests \
-  --ta='--ignore-dot-hspec --match "Chat recipe from the guide"'
+```bash
+(
+  set -e
+  for option in ${!HSPEC_@}; do unset "$option"; done
+  plan=(--stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write)
+  stack "${plan[@]}" build ollama-client:test:client-spec --test --no-run-tests --no-copy-bins
+  dist=$(stack "${plan[@]}" path --dist-dir)
+  "$dist/build/client-spec/client-spec" --ignore-dot-hspec --fail-on=empty \
+    --match 'Chat recipe from the guide'
+)
 ```
 
 From the root of an unpacked Client source archive, use Cabal. The
@@ -25,9 +32,12 @@ archive quickstart was tested on Linux with GHC 9.10.3 and cabal-install
 directory. Change its `packages:` line to
 `packages: . ../ollama-api-0.1.3.0.tar.gz`. Then run:
 
-```sh
-cabal test ollama-client:test:client-spec --enable-tests \
-  --test-show-details=direct --test-options='--ignore-dot-hspec --match "Chat recipe from the guide"'
+```bash
+(
+  for option in ${!HSPEC_@}; do unset "$option"; done
+  cabal test ollama-client:test:client-spec --enable-tests --test-show-details=direct \
+    --test-options='--ignore-dot-hspec --fail-on=empty --match "Chat recipe from the guide"'
+)
 ```
 
 Both commands report `1 example, 0 failures`. The test calls `ask` from the

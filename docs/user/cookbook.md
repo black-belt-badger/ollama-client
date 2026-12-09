@@ -66,8 +66,9 @@ if you need to reject aliases such as `"1"` and `"01"` locally.
 
 Client uses `anyOf` for derived unions because the schema branches can
 overlap even when the parsers accept different values. For example, a date
-and a time of day both have string schemas. A disjoint codec still requires
-exactly one branch to decode the generated content.
+and a time of day both have string schemas. The codec chooses the branch
+before Client checks its map keys. A disjoint codec still requires exactly
+one branch to decode the generated content.
 
 For repeated property checks, Client can emit a single literal when it
 satisfies every check. Intersections that Client cannot reduce to a schema
@@ -101,17 +102,26 @@ that budget. The body byte limit still applies to the whole HTTP response.
 Run the recipe with the same setup as the
 [offline Chat walkthrough](public-client-guide.md#run-chat-offline).
 
-```sh
-stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write test \
-  ollama-client:test:client-spec --run-tests --rerun-tests \
-  --ta='--ignore-dot-hspec --match "structured output recipe"'
+```bash
+(
+  set -e
+  for option in ${!HSPEC_@}; do unset "$option"; done
+  plan=(--stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write)
+  stack "${plan[@]}" build ollama-client:test:client-spec --test --no-run-tests --no-copy-bins
+  dist=$(stack "${plan[@]}" path --dist-dir)
+  "$dist/build/client-spec/client-spec" --ignore-dot-hspec --fail-on=empty \
+    --match 'structured output recipe'
+)
 ```
 
 With the paired archives and the Cabal setup from that walkthrough, run:
 
-```sh
-cabal test ollama-client:test:client-spec --enable-tests \
-  --test-show-details=direct --test-options='--ignore-dot-hspec --match "structured output recipe"'
+```bash
+(
+  for option in ${!HSPEC_@}; do unset "$option"; done
+  cabal test ollama-client:test:client-spec --enable-tests --test-show-details=direct \
+    --test-options='--ignore-dot-hspec --fail-on=empty --match "structured output recipe"'
+)
 ```
 
 ### Supply an explicit schema
