@@ -9,6 +9,7 @@ import Fixture
 import qualified Ollama.Native.Client as Client
 import Ollama.Native.Contracts (BlobUpload (BlobCreated), chatContent, finalMessage)
 import qualified OllamaExamples as Examples
+import qualified StructuredOutput as Structured
 import System.IO (hClose)
 import System.IO.Temp (withSystemTempFile)
 
@@ -16,6 +17,11 @@ main :: IO ()
 main = do
   model <- fixtureModel
   _ <- checked "documented limits" Examples.longerStartup
+  withHttp serveStructured $ \port -> localAt port >>= \cfg -> Client.withClient cfg $ \client -> do
+    chat <- Structured.chatObservation client model >>= checked "structured Chat example"
+    assert (chat == Structured.Observation "cloud" Nothing) "wrong structured Chat answer"
+    generated <- Structured.generateObservation client model >>= checked "structured Generate example"
+    assert (generated == Structured.Observation "cloud" (Just "low")) "wrong structured Generate answer"
   withHttp serve $ \port -> localAt port >>= \cfg -> Client.withClient cfg $ \client -> do
     answer <- Examples.ask client model >>= checked "single example"
     assert (answer == "Hello!") "wrong Chat answer"
@@ -47,6 +53,14 @@ main = do
   putStrLn "Installed Client archive examples passed"
   where
     assert valid label = unless valid (fail label)
+    serveStructured peer = do
+      request <- readRequest peer
+      case wireTarget request of
+        "/api/chat" -> sendResponse peer 200
+          "{\"done\":true,\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"subject\\\":\\\"cloud\\\"}\"}}"
+        "/api/generate" -> sendResponse peer 200
+          "{\"done\":true,\"response\":\"{\\\"subject\\\":\\\"cloud\\\",\\\"note\\\":\\\"low\\\"}\"}"
+        _ -> fail "archive consumer received an unexpected structured request"
     serve peer = do
       request <- readRequest peer
       let body = wireBody request

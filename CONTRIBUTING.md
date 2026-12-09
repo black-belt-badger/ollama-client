@@ -75,6 +75,14 @@ and short-lived fixture certificates. Keep secrets and live Ollama calls out
 of tests and logs. Model selection, tool execution and application policy
 belong to callers.
 
+To exercise the structured-output regressions against Ollama's offline
+grammar converter, set `OLLAMA_SCHEMA_TO_GRAMMAR` to the path of a probe
+that reads one JSON Schema from standard input and writes GBNF to standard
+output. Also set `OLLAMA_GBNF_ACCEPTS` to a recognizer that takes a GBNF file
+path and a JSON sample as arguments, exits 0 on acceptance and 1 on rejection,
+and uses a different status for other errors. Run the structured-output
+recipe from the [cookbook](docs/user/cookbook.md#decode-structured-output).
+
 ## Reproduce a CI job
 
 CI on Ubuntu 24.04 runs six locked plans on the exact PR head and GitHub's

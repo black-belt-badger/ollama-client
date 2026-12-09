@@ -15,6 +15,9 @@
 -- <docs/user/cookbook.html#handle-typed-failures handle typed failures>. Use
 -- t'ClientError' to tell an unsent operation from an uncertain or confirmed
 -- outcome.
+-- For <docs/user/cookbook.html#decode-structured-output structured output>,
+-- use 'runStructuredChat' or 'runStructuredGenerate' with a result codec.
+-- Match t'StructuredOutputError' to distinguish execution and content failures.
 module Ollama.Native.Client
   ( Client
   , ClientConfig
@@ -35,6 +38,7 @@ module Ollama.Native.Client
   , StreamControl (..)
   , StreamResult (..)
   , UploadSource (..)
+  , StructuredOutputError (..)
   , localConfig
   , mkServerOrigin
   , setServer
@@ -43,6 +47,8 @@ module Ollama.Native.Client
   , setLimits
   , withClient
   , runSingle
+  , runStructuredChat
+  , runStructuredGenerate
   , runStream
   , runStreamWithTerminal
   , runUpload
@@ -51,4 +57,5 @@ module Ollama.Native.Client
 import Ollama.Native.Client.Config
 import Ollama.Native.Client.Runtime
 import Ollama.Native.Client.Stream
+import Ollama.Native.Client.Structured
 import Ollama.Native.Client.Upload

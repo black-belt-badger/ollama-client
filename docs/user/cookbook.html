@@ -8,6 +8,77 @@ pre{overflow:auto;padding:1rem;border:1px solid}th,td{padding:.25rem .5rem;text-
 </head><body><main>
 <h1 id="client-cookbook">Client cookbook</h1>
 <p>Start with the <a href="public-client-guide.html#run-chat-offline">Chat walkthrough</a>. The <a href="../../examples/OllamaExamples.hs">shared examples</a> use the same public request preparation and scoped execution.</p>
+<h2 id="decode-structured-output">Decode structured output</h2>
+<p>Use <code>runStructuredChat</code> or <code>runStructuredGenerate</code> for a single reply.
+The result type selects a <code>HasCodec</code> instance. Client derives a JSON Schema
+from that codec, sets the request&#39;s <code>SchemaFormat</code> in place of any existing
+format, and decodes the final message or output text with the same codec.
+The <a href="../../examples/StructuredOutput.hs">structured output recipe</a> calls both
+functions through the public module. An application importing the recipe also
+declares <code>aeson</code> and <code>autodocodec</code> alongside the usual Client dependencies.</p>
+<p><code>Observation</code> names its fields <code>observationSubject</code> and <code>observationNote</code> in
+Haskell. The codec names their JSON keys <code>subject</code> and <code>note</code>. Derive the
+Aeson <code>FromJSON</code> and <code>ToJSON</code> instances <code>via (Autodocodec Observation)</code> to
+reuse the codec. The schema requires <code>subject</code> and allows <code>note</code> to be
+omitted. <code>Nothing</code> encodes as an omitted key and an omitted key decodes as
+<code>Nothing</code>. An explicit <code>null</code> for <code>note</code> fails with this codec. For a field
+that also accepts <code>null</code>, use <code>optionalFieldOrNull&#39;</code>. When keeping separate
+Aeson instances, check that their field names, required keys, and <code>null</code>
+handling match the codec. The typed Client helpers always use the codec.</p>
+<p>Client collects named codec definitions under the schema&#39;s root <code>$defs</code> and
+uses plain aliases in the schema so Ollama can resolve references. It reserves
+the grammar rule names that the converter derives from property paths.
+An object with an empty root property name uses a root reference so the
+converter keeps the object as the entry point.
+Use the same name for repeated references to a codec and distinct names for
+distinct codecs. Map codecs whose keys encode as JSON object keys work with
+schema derivation. Maps whose keys are JSON values, such as <code>Map (Int, Int) Text</code>,
+use arrays of key/value pairs in Aeson. For such maps, supply an explicit
+array schema with the <a href="#supply-an-explicit-schema">explicit schema recipe</a>.
+If the codec&#39;s object keys must match a format, such as integer strings for
+<code>Map Int Text</code>, an explicit schema can express that rule with <code>propertyNames</code>.</p>
+<p>Client uses <code>anyOf</code> for derived unions because the schema branches can
+overlap even when the parsers accept different values. For example, a date
+and a time of day both have string schemas. A disjoint codec still requires
+exactly one branch to decode the generated content.</p>
+<p>For repeated property checks, Client can emit a single literal when it
+satisfies every check. Intersections that Client cannot reduce to a schema
+Ollama&#39;s grammar converter can express require a caller-supplied format.</p>
+<p>Integer schema derivation supports unbounded codecs and two-sided bounds
+within the signed 64-bit range of −2^63 through 2^63−1. Client uses literal
+alternatives for values at the edges that the converter would otherwise lose.
+The schema and codec accept the same interval. One-sided bounds fail schema
+preparation because Ollama&#39;s converter can admit values outside the codec&#39;s
+range. The standard <code>Word64</code> codec&#39;s maximum exceeds the signed range. Use
+a codec with two supported bounds or supply a compatible format through
+the <a href="#supply-an-explicit-schema">explicit schema recipe</a>.</p>
+<p><code>InvalidStructuredSchema</code> means schema preparation failed before dispatch,
+including for unsupported integer bounds, intersections or a map codec with value keys.
+<code>StructuredRequestFailed</code> carries the original <code>ClientError</code>, including for
+a malformed Ollama response envelope.
+<code>StructuredContentDecodeFailed</code> means the request and its envelope succeeded,
+but the generated text could not be decoded as your type. The codec parses
+the output using its decoding rules. The schema guides generation in Ollama.</p>
+<p>Run the recipe with the same setup as the
+<a href="public-client-guide.html#run-chat-offline">offline Chat walkthrough</a>.</p>
+<pre><code class="language-sh">stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write test \
+  ollama-client:test:client-spec --run-tests --rerun-tests \
+  --ta=&#39;--match &quot;structured output recipe&quot;&#39;
+</code></pre>
+<p>With the paired archives and the Cabal setup from that walkthrough, run:</p>
+<pre><code class="language-sh">cabal test ollama-client:test:client-spec --enable-tests \
+  --test-show-details=direct --test-options=&#39;--match &quot;structured output recipe&quot;&#39;
+</code></pre>
+<h3 id="supply-an-explicit-schema">Supply an explicit schema</h3>
+<p>For runtime-selected fields, <code>chatSelectedFields</code> builds an Aeson object
+using the selected keys, checks it with <code>validateObject</code>, puts it in
+<code>inferenceFormat</code> via <code>SchemaFormat</code>, and calls <code>prepareChat</code> and <code>runSingle</code>.
+The example decodes the generated object so callers can inspect its fields.
+Supply a caller-owned decoder if you also want to enforce their types and
+presence locally. For Generate, set <code>inferenceFormat</code> in
+<code>generateInferenceOptions</code> and use <code>prepareGenerate</code> and <code>runSingle</code>.
+For an array of key/value pairs, pass your array schema to <code>validateObject</code>
+and decode the generated text with the Aeson decoder for the map type.</p>
 <h2 id="stream-an-answer">Stream an answer</h2>
 <p>Use <code>prepareChatStream</code> with the same <code>ChatInput</code> and destination used
 for single Chat. The <a href="../../examples/OllamaExamples.hs">streaming recipes</a>

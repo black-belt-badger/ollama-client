@@ -1,0 +1,575 @@
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeApplications #-}
+
+module StructuredOutputSpec (spec) where
+
+import Autodocodec
+  ( Bounds (..), Codec (EqCodec), HasCodec (..), JSONCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
+  , integerWithBoundsCodec
+  , listCodec, literalTextCodec, mapToDecoder, mapToEncoder, named, object, optionalField'
+  , requiredField', requiredFieldWith', toJSONViaCodec, (.=)
+  )
+import Autodocodec.Schema (validateAccordingTo)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Monad (foldM, forM_, guard, unless)
+import qualified Data.Aeson as JSON
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KeyMap
+import Data.Aeson.Types (Pair)
+import Data.ByteString (ByteString)
+import qualified Data.ByteString.Lazy as Lazy
+import qualified Data.ByteString.Lazy.Char8 as Lazy8
+import Data.Char (isAlphaNum, isAscii)
+import Data.Foldable (toList)
+import qualified Data.HashMap.Strict as HashMap
+import Data.Int (Int64)
+import Data.List (isInfixOf, isPrefixOf, sort)
+import qualified Data.Map.Strict as Map
+import Data.Text (Text)
+import qualified Data.Text as Text
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
+import Data.Time (Day, TimeOfDay (..), fromGregorian)
+import Data.Word (Word64)
+import Fixture
+import qualified Ollama.Native.Client as Client
+import Ollama.Native.Contracts
+import Ollama.Native.Operations (prepareChat)
+import StructuredOutput
+import System.Environment (lookupEnv)
+import System.Exit (ExitCode (..))
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (readProcess, readProcessWithExitCode)
+import System.Timeout (timeout)
+import Test.Hspec
+
+spec :: Spec
+spec = describe "structured output recipe" $ do
+  it "uses the same renamed and optional keys for Aeson" $ do
+    JSON.toJSON (Observation "cloud" Nothing) `shouldBe`
+      JSON.object ["subject" JSON..= JSON.String "cloud"]
+    JSON.toJSON (Observation "cloud" (Just "low")) `shouldBe`
+      JSON.object ["subject" JSON..= JSON.String "cloud", "note" JSON..= JSON.String "low"]
+
+  forM_ [("Chat", "/api/chat", chatObservation), ("Generate", "/api/generate", generateObservation)] $
+    \(name, path, run) -> describe name $ do
+      let respond status body = withReply path (`shouldBe` observationSchema) status body run
+      it "sends the derived schema and decodes an omitted optional field" $
+        respond 200 (envelope path "{\"subject\":\"cloud\"}")
+          `shouldReturn` Right (Observation "cloud" Nothing)
+      it "decodes a present optional field" $
+        respond 200 (envelope path "{\"subject\":\"cloud\",\"note\":\"low\"}")
+          `shouldReturn` Right (Observation "cloud" (Just "low"))
+      it "reports an unsuccessful HTTP request as a Client error" $ do
+        result <- respond 503 "{}"
+        case result of
+          Left (Client.StructuredRequestFailed problem) -> do
+            Client.failure problem `shouldBe` Client.UnexpectedStatus 503
+            Client.remoteOutcome problem `shouldBe` Client.ReceivedStatus 503
+          other -> expectationFailure ("expected a request error, got " ++ show other)
+      it "reports an invalid Ollama envelope as a Client error" $ do
+        result <- respond 200 "{}"
+        case result of
+          Left (Client.StructuredRequestFailed problem) ->
+            Client.failure problem `shouldBe` Client.ProtocolFailed Client.MalformedResponse
+          other -> expectationFailure ("expected an envelope error, got " ++ show other)
+      it "reports malformed generated JSON after a successful reply" $
+        respond 200 (envelope path "not JSON") `shouldReturn` Left Client.StructuredContentDecodeFailed
+      it "reports valid generated JSON that does not match the result type" $
+        respond 200 (envelope path "{\"subject\":\"cloud\",\"note\":null}")
+          `shouldReturn` Left Client.StructuredContentDecodeFailed
+
+  forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
+    it ("resolves nested recursive schema references sent to " ++ show path) $
+      withReply path checkTreeReferences 200
+        (envelope path "{\"root\":{\"label\":\"oak\",\"child\":{\"label\":\"twig\"}}}") run
+        `shouldReturn` Right (Grove (Tree "oak" (Just (Tree "twig" Nothing))))
+
+  it "assigns distinct stable aliases when a codec name already looks like an alias" $ do
+    let path = "/api/chat"
+        value = MarkedGrove (Tree "oak" Nothing) (Marker "tag")
+        checkSchema schema = do
+          (treeAlias, treeSchema) <- referencedDefinition schema ["properties", "root", "$ref"]
+          (markerAlias, markerSchema) <- referencedDefinition schema ["properties", "marker", "$ref"]
+          (treeAlias, markerAlias) `shouldBe` ("def1x", "def2x")
+          atKeys ["properties", "label"] treeSchema `shouldBe` Just stringSchema
+          atKeys ["properties", "tag"] markerSchema `shouldBe` Just stringSchema
+    withReply path checkSchema 200 (envelope path "{\"root\":{\"label\":\"oak\"},\"marker\":{\"tag\":\"tag\"}}")
+      runChat `shouldReturn` Right value
+
+  forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
+    it ("reserves ordinary property grammar rules before naming a recursive definition in " ++ show path) $ do
+      let value = RuleCollision (Tree "oak" (Just (Tree "twig" Nothing)))
+          content = decodeUtf8 (Lazy.toStrict (JSON.encode (toJSONViaCodec value)))
+          checkSchema schema = do
+            (alias, definition) <- referencedDefinition schema ["properties", "tree", "$ref"]
+            alias `shouldBe` "def3x"
+            atKeys ["properties", "child", "$ref"] definition `shouldBe` Just (JSON.String ("#/$defs/" <> alias))
+            checkGrammar schema $ \grammar -> do
+              let rule = "ref-defs-" ++ Text.unpack alias
+              lines grammar `shouldContain` ["tree ::= " ++ rule]
+              lines grammar `shouldContain` [rule ++ "-child ::= " ++ rule]
+      withReply path checkSchema 200 (envelope path content) run `shouldReturn` Right value
+
+  forM_ [("Chat", "/api/chat", runChat @WideCount, runChat),
+         ("Generate", "/api/generate", runGenerate @WideCount, runGenerate)] $
+    \(name, path, wide, bounded) -> describe (name ++ " with Word64") $ do
+      it "rejects an out-of-range schema bound before dispatch" $
+        expectSchemaRejection wide
+      it "converts a supported bounded field and decodes a multi-digit value" $ do
+        let checkSchema schema = do
+              atKeys ["properties", "count"] schema `shouldBe` Just (JSON.object
+                ["type" JSON..= JSON.String "integer", "minimum" JSON..= (0 :: Int), "maximum" JSON..= (99999 :: Int)])
+              checkGrammar schema $ \grammar ->
+                filter ("count ::= " `isPrefixOf`) (lines grammar)
+                  `shouldSatisfy` any ("[1-8] [0-9]{4}" `isInfixOf`)
+        withReply path checkSchema 200 (envelope path "{\"count\":12345}") bounded
+          `shouldReturn` Right (BoundedCount 12345)
+
+  forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
+    it ("keeps the object as the grammar root for an empty key in " ++ show path) $ do
+      let payload = "{\"\":\"cloud\"}"
+          checkSchema schema = do
+            (_, body) <- referencedDefinition schema ["$ref"]
+            atKeys ["required"] body `shouldBe` Just (JSON.toJSON ["" :: Text])
+            atKeys ["properties", ""] body `shouldBe` Just stringSchema
+            checkGrammarValues schema [payload] ["\"cloud\""]
+      withReply path checkSchema 200 (envelope path (Text.pack payload)) run
+        `shouldReturn` Right (EmptyKey "cloud")
+
+  forM_ [("Chat", "/api/chat", runChat, runChat, runChat),
+         ("Generate", "/api/generate", runGenerate, runGenerate, runGenerate)] $
+    \(name, path, signed, capped, tight) -> describe (name ++ " with large integer bounds") $ do
+      let lo = toInteger (minBound :: Int64)
+          hi = toInteger (maxBound :: Int64)
+      it "preserves the full Int64 range" $
+        checkCountReply path signed (SignedCount minBound)
+          [lo, lo + 1, lo + 2, 0, 10000000000000000, hi - 1, hi] [lo - 1, hi + 1]
+      it "preserves a nonnegative range up to the signed maximum" $
+        checkCountReply path capped (CappedCount hi) [0, 10000000000000000, hi - 1, hi] [-1, hi + 1]
+      it "preserves a two-value range at the signed maximum" $
+        checkCountReply path tight (TightCount hi) [hi - 1, hi] [hi - 2, hi + 1]
+
+  forM_ [("minimum 100", expectSchemaRejection (runChat @Minimum100), expectSchemaRejection (runGenerate @Minimum100)),
+         ("minimum 1010", expectSchemaRejection (runChat @Minimum1010), expectSchemaRejection (runGenerate @Minimum1010)),
+         ("maximum -100", expectSchemaRejection (runChat @MaximumNeg100), expectSchemaRejection (runGenerate @MaximumNeg100))] $
+    \(bound, chat, generate) -> do
+      it ("rejects one-sided " ++ bound ++ " before dispatching Chat") chat
+      it ("rejects one-sided " ++ bound ++ " before dispatching Generate") generate
+
+  forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
+    it ("keeps unbounded Integer available in " ++ show path) $
+      withReply path (`shouldBe` JSON.object ["type" JSON..= JSON.String "integer"]) 200 (envelope path "12345") run
+        `shouldReturn` Right (12345 :: Integer)
+
+  forM_ [("Chat", "/api/chat", runChat), ("Generate", "/api/generate", runGenerate)] $
+    \(name, path, run) -> describe (name ++ " with disjoint codecs") $ do
+      let variants = [("date", Left (fromGregorian 2026 12 9)), ("time of day", Right (TimeOfDay 12 34 56))]
+      forM_ variants $ \(variant, choice) -> it ("advertises a schema that accepts the encoded " ++ variant) $ do
+        let expected = CalendarValue choice
+            encoded = toJSONViaCodec expected
+        withReply path (schemaAccepts encoded) 200 (envelope path (decodeUtf8 (Lazy.toStrict (JSON.encode encoded)))) run
+          `shouldReturn` Right expected
+
+  it "retains the decoder's disjoint check for an object matching both schema branches" $ do
+    let path = "/api/chat"
+        value = JSON.object ["day" JSON..= JSON.String "2026-12-09", "time" JSON..= JSON.String "12:34:56"]
+    withReply path (schemaAccepts value) 200 (envelope path (decodeUtf8 (Lazy.toStrict (JSON.encode value))))
+      (runChat @CalendarObject) `shouldReturn` Left Client.StructuredContentDecodeFailed
+
+  forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
+    it ("sends unique required keys and the discriminator constraint to " ++ show path) $ do
+      let expected = Entry "a"
+          value = toJSONViaCodec expected
+      withReply path (\schema -> checkEntryBranch schema >> schemaAccepts value schema) 200
+        (envelope path (decodeUtf8 (Lazy.toStrict (JSON.encode value)))) run `shouldReturn` Right expected
+
+  it "normalizes required keys in nested properties, array items and named definitions" $ do
+    let path = "/api/generate"
+        expected = EntryBatch [Entry "a"] [Entry "b"]
+        value = toJSONViaCodec expected
+        checkSchema schema = do
+          inline <- require "inline item schema" (atKeys ["properties", "inline", "items"] schema)
+          checkEntryBranch inline
+          (_, definition) <- referencedDefinition schema ["properties", "named", "items", "$ref"]
+          checkEntryBranch definition
+          schemaAccepts value schema
+    withReply path checkSchema 200 (envelope path (decodeUtf8 (Lazy.toStrict (JSON.encode value))))
+      runGenerate `shouldReturn` Right expected
+
+  it "preserves duplicate entries in a literal object's required field" $ do
+    let path = "/api/chat"
+        checkSchema schema = atKeys ["const"] schema `shouldBe` Just literalObject
+    withReply path checkSchema 200 (envelope path (decodeUtf8 (Lazy.toStrict (JSON.encode literalObject))))
+      runChat `shouldReturn` Right (LiteralObject literalObject)
+
+  forM_ [("Chat", "/api/chat", runChat, runChat), ("Generate", "/api/generate", runGenerate, runGenerate)] $
+    \(name, path, literalFirst, literalLast) -> describe (name ++ " with repeated property checks") $ do
+      it "keeps both checks when the literal comes first" $
+        checkCircleReply path literalFirst Circle
+      it "keeps both checks when the literal comes last" $
+        checkCircleReply path literalLast ReorderedCircle
+
+  it "rejects unrepresentable property intersections before dispatching Chat" $
+    expectSchemaRejection (runChat @ConflictingKind)
+
+  it "rejects unrepresentable property intersections before dispatching Generate" $
+    expectSchemaRejection (runGenerate @ConflictingKind)
+
+  it "rejects a fractional literal checked as an integer before dispatch" $
+    expectSchemaRejection (runChat @FractionalKind)
+
+  it "rejects a value-key map before dispatching Chat" $
+    expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
+
+  it "rejects a nested value-key map before dispatching Generate" $
+    expectSchemaRejection (runGenerate @(Map.Map Text (Map.Map (Int, Int) Text)))
+
+  it "advertises an object for text-key maps and decodes that representation" $ do
+    let path = "/api/chat"
+        schema = JSON.object ["type" JSON..= JSON.String "object", "additionalProperties" JSON..= stringSchema]
+    withReply path (`shouldBe` schema) 200 (envelope path "{\"sky\":\"cloud\"}")
+      (runChat @(Map.Map Text Text)) `shouldReturn` Right (Map.singleton "sky" "cloud")
+
+  it "accepts a caller-supplied array schema for a value-key map" $ do
+    let path = "/api/chat"
+        schema = JSON.object ["type" JSON..= JSON.String "array"]
+        reply = envelope path "[[[1,2],\"cloud\"]]"
+    value <- withReply path (`shouldBe` schema) 200 reply $ \client model -> do
+      checkedSchema <- checked "caller-supplied schema object" (validateObject (Lazy.toStrict (JSON.encode schema)))
+      let inference = defaultInferenceOptions { inferenceFormat = Just (SchemaFormat checkedSchema) }
+          options = defaultChatOptions { chatInferenceOptions = inference }
+          input = chatInput model [userMessage "Describe the sky"] options
+      result <- checked "request with explicit schema" =<< Client.runSingle client (prepareChat ConfiguredServer input)
+      let content = chatContent (finalMessage result)
+      checked "decode tuple-key map" (JSON.eitherDecodeStrict' @(Map.Map (Int, Int) Text) (encodeUtf8 content))
+    value `shouldBe` Map.singleton (1, 2) "cloud"
+
+  it "sends an explicit schema for runtime-selected fields" $ do
+    let path = "/api/chat"
+        schema = objectSchema ["color" JSON..= stringSchema] ["color"]
+    withReply path (`shouldBe` schema) 200 (envelope path "{\"color\":\"grey\"}")
+      (\client model -> chatSelectedFields client model ["color"])
+      `shouldReturn` Right (KeyMap.singleton "color" (JSON.String "grey"))
+
+runChat :: HasCodec a => Client.Client -> Model -> IO (Either Client.StructuredOutputError a)
+runChat client model = Client.runStructuredChat client ConfiguredServer (helloInput model)
+
+runGenerate :: HasCodec a => Client.Client -> Model -> IO (Either Client.StructuredOutputError a)
+runGenerate client model = Client.runStructuredGenerate client ConfiguredServer
+  (generateInput model "Say hello" "" defaultGenerateOptions)
+
+expectSchemaRejection :: (Eq a, Show a) => (Client.Client -> Model -> IO (Either Client.StructuredOutputError a))
+  -> Expectation
+expectSchemaRejection run =
+  withHttp (\peer -> readRequest peer >> fail "unsupported schema reached the wire") $ \port -> do
+    cfg <- localAt port
+    model <- fixtureModel
+    Client.withClient cfg $ \client ->
+      run client model `shouldReturn` Left Client.InvalidStructuredSchema
+
+data Tree = Tree { treeLabel :: Text, treeChild :: Maybe Tree }
+  deriving (Eq, Show)
+
+instance HasCodec Tree where
+  codec = named "Tree/~%" $ object "Tree" $
+    Tree <$> requiredField' "label" .= treeLabel <*> optionalField' "child" .= treeChild
+
+newtype Grove = Grove { groveRoot :: Tree }
+  deriving (Eq, Show)
+
+instance HasCodec Grove where
+  codec = object "Grove" (Grove <$> requiredField' "root" .= groveRoot)
+
+newtype Marker = Marker { markerTag :: Text } deriving (Eq, Show)
+
+instance HasCodec Marker where
+  codec = named "def1" $ object "Marker" (Marker <$> requiredField' "tag" .= markerTag)
+
+data MarkedGrove = MarkedGrove { markedRoot :: Tree, groveMarker :: Marker } deriving (Eq, Show)
+
+instance HasCodec MarkedGrove where
+  codec = object "Marked Grove" $
+    MarkedGrove <$> requiredField' "root" .= markedRoot <*> requiredField' "marker" .= groveMarker
+
+newtype RuleCollision = RuleCollision { ruleTree :: Tree } deriving (Eq, Show)
+
+instance HasCodec RuleCollision where
+  codec = object "Rule collision" $
+    RuleCollision <$> requiredField' "tree" .= ruleTree
+                  <* (requiredFieldWith' "ref-defs-def1" detail .= const True)
+                  <* (requiredFieldWith' "ref.defs.def1x" detail .= const True)
+                  <* (requiredFieldWith' "ref" nested .= const True)
+    where
+      detail = object "Detail" (requiredField' "unrelated" .= id)
+      nested = object "Reference prefix" $
+        requiredFieldWith' "defs" (object "Definitions" (requiredFieldWith' "def2x" detail .= id)) .= id
+
+newtype WideCount = WideCount { wideCount :: Word64 } deriving (Eq, Show)
+
+instance HasCodec WideCount where
+  codec = object "Wide count" (WideCount <$> requiredField' "count" .= wideCount)
+
+newtype BoundedCount = BoundedCount { boundedCount :: Word64 } deriving (Eq, Show)
+
+instance HasCodec BoundedCount where
+  codec = object "Bounded count" (BoundedCount <$> requiredFieldWith' "count" countCodec .= boundedCount)
+    where
+      countCodec = dimapCodec fromInteger toInteger (integerWithBoundsCodec (Bounds (Just 0) (Just 99999)))
+
+newtype EmptyKey = EmptyKey { emptyKeyValue :: Text } deriving (Eq, Show)
+
+instance HasCodec EmptyKey where
+  codec = object "Empty key" (EmptyKey <$> requiredField' "" .= emptyKeyValue)
+
+newtype SignedCount = SignedCount { signedCountValue :: Int64 } deriving (Eq, Show)
+
+instance HasCodec SignedCount where
+  codec = object "Signed count" (SignedCount <$> requiredField' "count" .= signedCountValue)
+
+newtype CappedCount = CappedCount { cappedCountValue :: Integer } deriving (Eq, Show)
+
+instance HasCodec CappedCount where
+  codec = object "Capped count" $
+    CappedCount <$> requiredFieldWith' "count" (integerWithBoundsCodec (Bounds (Just 0) (Just signedMaximum)))
+                .= cappedCountValue
+
+newtype TightCount = TightCount { tightCountValue :: Integer } deriving (Eq, Show)
+
+instance HasCodec TightCount where
+  codec = object "Tight count" $
+    TightCount <$> requiredFieldWith' "count" (integerWithBoundsCodec (Bounds (Just (signedMaximum - 1)) (Just signedMaximum)))
+               .= tightCountValue
+
+newtype Minimum100 = Minimum100 { minimum100Value :: Integer } deriving (Eq, Show)
+
+instance HasCodec Minimum100 where
+  codec = object "Minimum 100" $
+    Minimum100 <$> requiredFieldWith' "count" (integerWithBoundsCodec (Bounds (Just 100) Nothing)) .= minimum100Value
+
+newtype Minimum1010 = Minimum1010 { minimum1010Value :: Integer } deriving (Eq, Show)
+
+instance HasCodec Minimum1010 where
+  codec = object "Minimum 1010" $
+    Minimum1010 <$> requiredFieldWith' "count" (integerWithBoundsCodec (Bounds (Just 1010) Nothing)) .= minimum1010Value
+
+newtype MaximumNeg100 = MaximumNeg100 { maximumNeg100Value :: Integer } deriving (Eq, Show)
+
+instance HasCodec MaximumNeg100 where
+  codec = object "Maximum -100" $
+    MaximumNeg100 <$> requiredFieldWith' "count" (integerWithBoundsCodec (Bounds Nothing (Just (-100))))
+                  .= maximumNeg100Value
+
+signedMaximum :: Integer
+signedMaximum = toInteger (maxBound :: Int64)
+
+newtype CalendarValue = CalendarValue { calendarValue :: Either Day TimeOfDay }
+  deriving (Eq, Show)
+
+instance HasCodec CalendarValue where
+  codec = dimapCodec CalendarValue calendarValue (disjointEitherCodec codec codec)
+
+newtype CalendarObject = CalendarObject { calendarObject :: Either Day TimeOfDay }
+  deriving (Eq, Show)
+
+instance HasCodec CalendarObject where
+  codec = object "CalendarObject" $
+    CalendarObject <$> disjointEitherCodec (requiredField' "day") (requiredField' "time") .= calendarObject
+
+newtype Entry = Entry Text deriving (Eq, Show)
+
+instance HasCodec Entry where
+  codec = object "Entry" $ discriminatedUnionCodec "kind" encodeBranch $
+    HashMap.singleton "entry" ("Entry", mapToDecoder Entry decodeBranch)
+    where
+      encodeBranch (Entry value) = ("entry", mapToEncoder value (requiredField' "id"))
+      decodeBranch = requiredFieldWith' "kind" (literalTextCodec "entry") *> requiredField' "id"
+
+data EntryBatch = EntryBatch { inlineEntries :: [Entry], namedEntries :: [Entry] }
+  deriving (Eq, Show)
+
+instance HasCodec EntryBatch where
+  codec = object "EntryBatch" $
+    EntryBatch <$> requiredField' "inline" .= inlineEntries
+               <*> requiredFieldWith' "named" (listCodec (named "Entry" codec)) .= namedEntries
+
+newtype LiteralObject = LiteralObject { getLiteralObject :: JSON.Value } deriving (Eq, Show)
+
+instance HasCodec LiteralObject where
+  codec = dimapCodec LiteralObject getLiteralObject (EqCodec literalObject codec)
+
+literalObject :: JSON.Value
+literalObject = JSON.object ["required" JSON..= ["a", "a" :: Text]]
+
+data Circle = Circle deriving (Eq, Show)
+
+instance HasCodec Circle where
+  codec = object "Circle" $
+    Circle <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+           <* (requiredField' "kind" .= const ("circle" :: Text))
+
+data ReorderedCircle = ReorderedCircle deriving (Eq, Show)
+
+instance HasCodec ReorderedCircle where
+  codec = object "Reordered circle" $
+    ReorderedCircle <$ (requiredField' "kind" .= const ("circle" :: Text))
+                    <* (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+
+data ConflictingKind = ConflictingKind deriving (Eq, Show)
+
+instance HasCodec ConflictingKind where
+  codec = object "Conflicting kind" $
+    ConflictingKind <$ (requiredField' "kind" .= const ("circle" :: Text))
+                    <* (requiredField' "kind" .= const True)
+
+data FractionalKind = FractionalKind deriving (Eq, Show)
+
+instance HasCodec FractionalKind where
+  codec = object "Fractional kind" $
+    FractionalKind <$ (requiredFieldWith' "kind" literal .= const fractional)
+                   <* (requiredField' "kind" .= const (1 :: Int))
+    where
+      fractional = JSON.Number 1.5
+      literal = EqCodec fractional codec :: JSONCodec JSON.Value
+
+checkCircleReply :: (Eq a, Show a) => ByteString
+  -> (Client.Client -> Model -> IO (Either Client.StructuredOutputError a)) -> a -> Expectation
+checkCircleReply path run expected = do
+  let checkWire schema = do
+        checkSchema schema
+        checkGrammar schema $ \grammar ->
+          lines grammar `shouldContain` ["kind ::= \"\\\"circle\\\"\""]
+  withReply path checkWire 200 (envelope path "{\"kind\":\"circle\"}") run `shouldReturn` Right expected
+  withReply path checkSchema 200 (envelope path "{\"kind\":\"square\"}") run
+    `shouldReturn` Left Client.StructuredContentDecodeFailed
+  where
+    checkSchema schema = do
+      atKeys ["required"] schema `shouldBe` Just (JSON.toJSON ["kind" :: Text])
+      atKeys ["properties", "kind"] schema `shouldBe` Just (JSON.object ["const" JSON..= JSON.String "circle"])
+
+checkEntryBranch :: JSON.Value -> Expectation
+checkEntryBranch schema = case atKeys ["anyOf"] schema of
+  Just (JSON.Array branches) | [branch] <- toList branches -> do
+    required <- require "discriminated branch has required keys" (atKeys ["required"] branch)
+    case JSON.fromJSON required of
+      JSON.Success keys -> sort keys `shouldBe` ["id", "kind" :: Text]
+      JSON.Error reason -> expectationFailure ("invalid required array: " ++ reason)
+    atKeys ["properties", "kind", "const"] branch `shouldBe` Just (JSON.String "entry")
+  _ -> expectationFailure ("expected one discriminator branch in " ++ show schema)
+
+schemaAccepts :: JSON.Value -> JSON.Value -> Expectation
+schemaAccepts value schema = case JSON.fromJSON schema of
+  JSON.Error reason -> expectationFailure ("invalid wire schema: " ++ reason)
+  JSON.Success parsed -> parsed `shouldSatisfy` validateAccordingTo value
+
+checkTreeReferences :: JSON.Value -> Expectation
+checkTreeReferences schema = do
+  (alias, definition) <- referencedDefinition schema ["properties", "root", "$ref"]
+  atKeys ["properties", "root", "$defs"] schema `shouldBe` Nothing
+  atKeys ["properties", "label"] definition `shouldBe` Just stringSchema
+  atKeys ["properties", "child", "$ref"] definition `shouldBe` Just (JSON.String ("#/$defs/" <> alias))
+  checkGrammar schema $ \grammar -> do
+    let rule = "ref-defs-" ++ Text.unpack alias
+    lines grammar `shouldContain` [rule ++ "-child ::= " ++ rule]
+
+checkGrammar :: JSON.Value -> (String -> Expectation) -> Expectation
+checkGrammar schema check = do
+  grammarProbe <- lookupEnv "OLLAMA_SCHEMA_TO_GRAMMAR"
+  forM_ grammarProbe $ \probe -> readProcess probe [] (Lazy8.unpack (JSON.encode schema) ++ "\n") >>= check
+
+checkGrammarValues :: JSON.Value -> [String] -> [String] -> Expectation
+checkGrammarValues schema accepted rejected = do
+  recognizer <- lookupEnv "OLLAMA_GBNF_ACCEPTS"
+  forM_ recognizer $ \probe -> checkGrammar schema $ \grammar ->
+    withSystemTempDirectory "ollama-grammar" $ \directory -> do
+      let grammarFile = directory </> "schema.gbnf"
+          check expected sample = do
+            result <- timeout 2000000 (readProcessWithExitCode probe [grammarFile, sample] "")
+            (status, _, diagnostic) <- require ("grammar recognizer finished for " ++ sample) result
+            unless (status == expected) $ expectationFailure
+              ("grammar recognizer for " ++ sample ++ " returned " ++ show status ++ ", expected " ++ show expected ++ "\n" ++ diagnostic)
+      writeFile grammarFile grammar
+      mapM_ (check ExitSuccess) accepted
+      mapM_ (check (ExitFailure 1)) rejected
+
+checkCountReply :: (Eq a, Show a, HasCodec a) => ByteString
+  -> (Client.Client -> Model -> IO (Either Client.StructuredOutputError a))
+  -> a -> [Integer] -> [Integer] -> Expectation
+checkCountReply path run expected accepted rejected =
+  withReply path checkSchema 200 (envelope path (decodeUtf8 (Lazy.toStrict (JSON.encode (toJSONViaCodec expected))))) run
+    `shouldReturn` Right expected
+  where
+    count number = JSON.object ["count" JSON..= number]
+    payload number = "{\"count\":" ++ show number ++ "}"
+    checkSchema schema = do
+      _ <- require "boundary schema uses explicit alternatives" (atKeys ["properties", "count", "anyOf"] schema)
+      parsed <- case JSON.fromJSON schema of
+        JSON.Error reason -> fail ("invalid wire schema: " ++ reason)
+        JSON.Success value -> pure value
+      forM_ accepted $ \number -> validateAccordingTo (count number) parsed `shouldBe` True
+      forM_ rejected $ \number -> validateAccordingTo (count number) parsed `shouldBe` False
+      checkGrammarValues schema (map payload accepted) (map payload rejected)
+
+referencedDefinition :: JSON.Value -> [Text] -> IO (Text, JSON.Value)
+referencedDefinition schema keys = do
+  alias <- require "reference uses a plain definition ID" (atKeys keys schema >>= definitionId)
+  definition <- require "reference resolves against root definitions" (atKeys ["$defs", alias] schema)
+  pure (alias, definition)
+  where
+    definitionId (JSON.String reference) = do
+      alias <- Text.stripPrefix "#/$defs/" reference
+      guard (not (Text.null alias) && Text.all (\char -> isAscii char && isAlphaNum char) alias)
+      pure alias
+    definitionId _ = Nothing
+
+atKeys :: [Text] -> JSON.Value -> Maybe JSON.Value
+atKeys keys value = foldM step value keys
+  where
+    step (JSON.Object fields) key = KeyMap.lookup (Key.fromText key) fields
+    step _ _ = Nothing
+
+withReply :: ByteString -> (JSON.Value -> Expectation) -> Int -> ByteString
+  -> (Client.Client -> Model -> IO a) -> IO a
+withReply path checkSchema status body run = do
+  received <- newEmptyMVar
+  let serve peer = do
+        readRequest peer >>= putMVar received
+        sendResponse peer status body
+  withHttp serve $ \port -> do
+    cfg <- localAt port
+    model <- fixtureModel
+    result <- Client.withClient cfg (\client -> run client model)
+    request <- takeMVar received
+    wireMethod request `shouldBe` "POST"
+    wireTarget request `shouldBe` path
+    fields <- checked "structured request is a JSON object" (JSON.eitherDecodeStrict' (wireBody request))
+    KeyMap.lookup "stream" fields `shouldBe` Just (JSON.Bool False)
+    format <- require "structured request includes format" (KeyMap.lookup "format" fields)
+    checkSchema format
+    pure result
+
+observationSchema :: JSON.Value
+observationSchema = JSON.object
+  [ "$comment" JSON..= JSON.String "Observation"
+  , "type" JSON..= JSON.String "object"
+  , "properties" JSON..= JSON.object ["subject" JSON..= stringSchema, "note" JSON..= stringSchema]
+  , "required" JSON..= [JSON.String "subject"]
+  ]
+
+objectSchema :: [Pair] -> [Text] -> JSON.Value
+objectSchema properties required = JSON.object
+  [ "type" JSON..= JSON.String "object"
+  , "properties" JSON..= JSON.object properties
+  , "required" JSON..= required
+  ]
+
+stringSchema :: JSON.Value
+stringSchema = JSON.object ["type" JSON..= JSON.String "string"]
+
+envelope :: ByteString -> Text -> ByteString
+envelope path content = Lazy.toStrict $ JSON.encode $ JSON.object
+  [ "done" JSON..= True
+  , if path == "/api/chat"
+      then "message" JSON..= JSON.object ["role" JSON..= JSON.String "assistant", "content" JSON..= content]
+      else "response" JSON..= content
+  ]

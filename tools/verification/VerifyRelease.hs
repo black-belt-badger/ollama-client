@@ -97,7 +97,8 @@ verifyRelease args = do
     Just archive -> copyFile archive (cabalDir </> "ollama-client-0.1.0.0.tar.gz")
   snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
   let required = releaseFiles ++ ["ollama-client.cabal", "packaging/consumer/Main.hs", "test/Fixture.hs",
-                                  "examples/OllamaExamples.hs", "examples/local-chat/Main.hs"]
+                                  "examples/OllamaExamples.hs", "examples/StructuredOutput.hs",
+                                  "examples/local-chat/Main.hs"]
   forM_ required $ \file -> unless (file `elem` files) (fail ("Source inventory lacks " ++ file))
   forM_ [stackDir, cabalDir] $ \archiveDir ->
     verifyArchive root archiveDir inventory archiveDocs snapshotDB snapshotBin apiUnit warnings
@@ -240,7 +241,7 @@ verifyArchive root archiveDir inventory archiveDocs snapshotDB snapshotBin apiUn
       ghcUnits = ["-package-id", clientUnit, "-package-id", apiUnit]
   withCurrentDirectory consumer $ do
     callProcess "ghc" (warnings ++ ["-threaded"] ++ ghcPackages
-      ["base", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
+      ["base", "aeson", "autodocodec", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
       ++ ghcUnits ++ ["-i.", "-iexamples", "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
     callProcess "./consume" []
     callProcess "ghc" (warnings ++ ghcPackages ["base", "bytestring", "text"] ++ ghcUnits

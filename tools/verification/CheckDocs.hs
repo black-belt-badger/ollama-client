@@ -70,12 +70,13 @@ headingAnchors source = snd (mapAccumL reserve Map.empty headings)
     anchorCharacter c = c == ' ' || c == '-' || isLetter c || isMark c ||
       generalCategory c `elem` [ConnectorPunctuation, DecimalNumber, LetterNumber]
 
-manual, guide, cookbook, examples, liveExample :: FilePath
+manual, guide, cookbook, examples, liveExample, structuredExample :: FilePath
 manual = "docs/user/README.md"
 guide = "docs/user/public-client-guide.md"
 cookbook = "docs/user/cookbook.md"
 examples = "examples/OllamaExamples.hs"
 liveExample = "examples/local-chat/Main.hs"
+structuredExample = "examples/StructuredOutput.hs"
 
 guidePages :: [FilePath]
 guidePages = [manual, guide, cookbook]
@@ -83,14 +84,19 @@ guidePages = [manual, guide, cookbook]
 guideHtml :: [FilePath]
 guideHtml = map (flip replaceExtension "html") guidePages
 
+exampleFiles :: [FilePath]
+exampleFiles = [examples, liveExample, structuredExample]
+
 readerLinks :: [(FilePath, [String])]
 readerLinks =
   [ (manual, ["public-client-guide.md#run-chat-offline", "public-client-guide.md#configure-a-live-server",
-              "cookbook.md#stream-an-answer", "cookbook.md#handle-typed-failures", "../../" ++ examples])
+              "cookbook.md#stream-an-answer", "cookbook.md#handle-typed-failures",
+              "cookbook.md#decode-structured-output", "../../" ++ examples])
   , (guide, ["README.md", "cookbook.md", "#configure-a-live-server", "#select-packages",
              "cookbook.md#stream-an-answer", "cookbook.md#handle-typed-failures",
              "../../" ++ examples, "../../" ++ liveExample])
-  , (cookbook, ["public-client-guide.md#run-chat-offline", "#handle-typed-failures", "../../" ++ examples])
+  , (cookbook, ["public-client-guide.md#run-chat-offline", "#handle-typed-failures",
+                "../../" ++ examples, "../../" ++ structuredExample])
   ]
 
 -- Only the three sibling user guides change destinations in the HTML edition.
@@ -203,7 +209,7 @@ checkLocalLink root name link rawPath fragmentRaw = do
 checkHaddock :: FilePath -> IO ()
 checkHaddock root = do
   let index = "index.html"
-  withGuideSite root ([index, haddockPage, examples, liveExample] ++ guideHtml) $ \fetch -> do
+  withGuideSite root ([index, haddockPage] ++ guideHtml ++ exampleFiles) $ \fetch -> do
     let follow page href = do
           (target, fragment, body) <- fetch page href
           unless (null fragment) $ do
@@ -246,13 +252,17 @@ haddockLinks =
   , renderedLinkPage guide ++ "#configure-a-live-server"
   , renderedLinkPage cookbook ++ "#stream-an-answer"
   , renderedLinkPage cookbook ++ "#handle-typed-failures"
+  , renderedLinkPage cookbook ++ "#decode-structured-output"
   , examples
   , liveExample
   ]
   where renderedLinkPage page = replaceExtension page "html"
 
 haddockSymbols :: [String]
-haddockSymbols = ["withClient", "runSingle", "setServer", "runStream", "runStreamWithTerminal", "ClientError"]
+haddockSymbols =
+  [ "withClient", "runSingle", "setServer", "runStream", "runStreamWithTerminal", "ClientError"
+  , "runStructuredChat", "runStructuredGenerate", "StructuredOutputError"
+  ]
 
 docFixtures :: FilePath -> IO ()
 docFixtures checker = do
@@ -290,7 +300,7 @@ docFixtures checker = do
 
 renderedFixtures :: FilePath -> FilePath -> IO ()
 renderedFixtures checker root = do
-  forM_ (guidePages ++ [examples, liveExample]) $ \file -> do
+  forM_ (guidePages ++ exampleFiles) $ \file -> do
     createDirectoryIfMissing True (takeDirectory (root </> file))
     copyFile file (root </> file)
   let anchors = renderTags . concatMap (\href -> [TagOpen "a" [("href", href)], TagText "link", TagClose "a"])
