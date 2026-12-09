@@ -26,7 +26,7 @@ import Data.Char (isAlphaNum, isAscii)
 import Data.Coerce (Coercible, coerce)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
-import Data.HashMap.Strict (HashMap)
+import qualified Data.HashMap.Strict as HashMap
 import Data.Int (Int64)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NonEmpty
@@ -260,7 +260,7 @@ checkCodec ancestors codec = case codec of
   MapCodec (inner :: JSONCodec value) ->
     guard (hasTextKeys @Map.Map (Proxy @output) (Proxy @value)) >> checkCodec ancestors inner
   HashMapCodec (inner :: JSONCodec value) ->
-    guard (hasTextKeys @HashMap (Proxy @output) (Proxy @value)) >> checkCodec ancestors inner
+    guard (hasTextKeys @HashMap.HashMap (Proxy @output) (Proxy @value)) >> checkCodec ancestors inner
   ArrayOfCodec _ inner -> checkCodec ancestors inner
   ObjectOfCodec _ inner -> checkCodec ancestors inner
   EqCodec _ inner -> checkCodec ancestors inner
@@ -299,14 +299,14 @@ hasTextKeys _ _ = case (fromJSONKey @key, toJSONKey @key) of
   _ -> False
 
 -- A custom total text decoder can still collapse different spellings. Check
--- each key before the map parser can discard a member. Rebuild only the
--- decoding codec, leaving the original available for schema derivation.
+-- each key's spelling and check the decoded map's size for collisions under
+-- its key equality. Keep the original codec available for schema derivation.
 checkMapKeys :: Codec context input output -> Codec context input output
 checkMapKeys original = case original of
   MapCodec (inner :: JSONCodec value) ->
-    checkTextKeys @Map.Map (Proxy @value) (MapCodec (checkMapKeys inner))
+    checkTextKeys @Map.Map (Proxy @value) Map.size (MapCodec (checkMapKeys inner))
   HashMapCodec (inner :: JSONCodec value) ->
-    checkTextKeys @HashMap (Proxy @value) (HashMapCodec (checkMapKeys inner))
+    checkTextKeys @HashMap.HashMap (Proxy @value) HashMap.size (HashMapCodec (checkMapKeys inner))
   ArrayOfCodec name inner -> ArrayOfCodec name (checkMapKeys inner)
   ObjectOfCodec name inner -> ObjectOfCodec name (checkMapKeys inner)
   EqCodec value inner -> EqCodec value (checkMapKeys inner)
@@ -327,8 +327,8 @@ checkMapKeys original = case original of
 
 checkTextKeys :: forall map key value input output.
   (Coercible (map key value) output, FromJSONKey key, ToJSONKey key)
-  => Proxy value -> ValueCodec input output -> ValueCodec input output
-checkTextKeys _ inner = case (fromJSONKey @key, toJSONKey @key) of
+  => Proxy value -> (map key value -> Int) -> ValueCodec input output -> ValueCodec input output
+checkTextKeys _ size inner = case (fromJSONKey @key, toJSONKey @key) of
   (FromJSONKeyCoerce, ToJSONKeyText encode _) -> checked (encode . coerce)
   (FromJSONKeyText decode, ToJSONKeyText encode _) -> checked (encode . decode)
   _ -> inner
@@ -338,7 +338,11 @@ checkTextKeys _ inner = case (fromJSONKey @key, toJSONKey @key) of
         decodeObject value@(Object fields)
           | any (\key -> canonical (Key.toText key) /= key) (KeyMap.keys fields) =
               Left "Noncanonical object key"
-          | otherwise = parseEither (parseJSONVia inner) value
+          | otherwise = do
+              decoded <- parseEither (parseJSONVia inner) value
+              if size (coerce decoded) == KeyMap.size fields
+                then Right decoded
+                else Left "Aliasing object keys"
         decodeObject value = parseEither (parseJSONVia inner) value
 
 -- Autodocodec emits root-relative references even when it emits their

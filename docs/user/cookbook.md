@@ -54,8 +54,8 @@ Repeated references to the same named definition share an alias. Conflicting
 definitions with the same name fail schema preparation. Schema derivation
 supports object maps with total text key decoders, including keys of type
 `Text`, lazy `Text` and `String`. Generated keys must round-trip through the
-key decoder and encoder. This rejects noncanonical spellings before building
-a map, even with custom total text decoders that can alias names. Maps
+key decoder and encoder. The decoded map must retain every key. These checks
+reject noncanonical spellings and collisions under custom key equality. Maps
 whose keys are JSON values, such as `Map (Int, Int) Text`,
 use arrays of key/value pairs in Aeson. For such maps, supply an explicit
 array schema with the [explicit schema recipe](#supply-an-explicit-schema).

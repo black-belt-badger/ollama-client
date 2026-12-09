@@ -355,6 +355,13 @@ spec = describe "structured output recipe" $ do
     reply "{\"outer\":{\"sky\":\"cloud\",\"SKY\":\"rain\"}}"
       `shouldReturn` Left Client.StructuredContentDecodeFailed
 
+  it "rejects equal map keys even when each key round-trips its spelling" $ do
+    let path = "/api/chat"
+        reply payload = withReply path (const (pure ())) 200 (envelope path payload)
+          (runChat @(Map.Map CaseInsensitiveKey Text))
+    reply "{\"SKY\":\"cloud\"}" `shouldReturn` Right (Map.singleton (CaseInsensitiveKey "SKY") "cloud")
+    reply "{\"sky\":\"cloud\",\"SKY\":\"rain\"}" `shouldReturn` Left Client.StructuredContentDecodeFailed
+
   it "accepts a caller-supplied array schema for a value-key map" $ do
     let path = "/api/chat"
         schema = JSON.object ["type" JSON..= JSON.String "array"]
@@ -600,6 +607,22 @@ instance FromJSONKey FoldedKey where
 
 instance ToJSONKey FoldedKey where
   toJSONKey = toJSONKeyText (\(FoldedKey key) -> key)
+
+newtype CaseInsensitiveKey = CaseInsensitiveKey Text
+  deriving (Show, JSON.FromJSON, JSON.ToJSON)
+
+instance FromJSONKey CaseInsensitiveKey where
+  fromJSONKey = FromJSONKeyText CaseInsensitiveKey
+
+instance ToJSONKey CaseInsensitiveKey where
+  toJSONKey = toJSONKeyText (\(CaseInsensitiveKey key) -> key)
+
+instance Eq CaseInsensitiveKey where
+  left == right = compare left right == EQ
+
+instance Ord CaseInsensitiveKey where
+  compare (CaseInsensitiveKey left) (CaseInsensitiveKey right) =
+    compare (Text.toCaseFold left) (Text.toCaseFold right)
 
 data ConflictingKind = ConflictingKind deriving (Eq, Show)
 
