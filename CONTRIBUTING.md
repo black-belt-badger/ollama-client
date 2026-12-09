@@ -24,7 +24,7 @@ a Git checkout, open `.agents/README.md` for tool-specific configuration and
 discovery walkthroughs.
 
 The setup uses the Areion provider layout also used by
-[Ollama API at `2abdd0d`](https://github.com/black-belt-badger/ollama-api/tree/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6).
+[Ollama API at `4733e4d`](https://github.com/black-belt-badger/ollama-api/tree/4733e4d47d3b259fe4c00942835c35a8dae3b724).
 The source archive includes the
 shared rules entry point and contributor guidance. Native provider settings,
 profiles, hooks, and verification tooling are available from the Git checkout.

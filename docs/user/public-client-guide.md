@@ -74,7 +74,7 @@ constraints:
 ```
 
 For the locked development input, build the API archive with `cabal sdist`
-from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6).
+from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/4733e4d47d3b259fe4c00942835c35a8dae3b724).
 Match release candidates to their recorded revisions. A GitHub release
 with the same version can contain different source.
 

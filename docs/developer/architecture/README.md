@@ -22,7 +22,7 @@ The Client uses the configured origin and its credential policy.
 `localConfig` defaults to `http://127.0.0.1:11434`. For `OllamaCloud` Chat,
 the API specifies `DirectCloudBearer`. The Client uses `https://ollama.com`
 and requires a credential configured with `setCloudBearer`.
-See the pinned [API request metadata and identity contract](https://github.com/black-belt-badger/ollama-api/blob/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6/docs/user/public-api-guide.md#read-request-metadata).
+See the pinned [API request metadata and identity contract](https://github.com/black-belt-badger/ollama-api/blob/4733e4d47d3b259fe4c00942835c35a8dae3b724/docs/user/public-api-guide.md#read-request-metadata).
 
 `ConfiguredServer` controls the Client's HTTP destination. The server
 can proxy an explicit Cloud reference and forward inference for a
@@ -42,7 +42,7 @@ contract. The Client sends the body from `streamRequest`, passes the actual
 status to `streamResponse`, and checks the response encoding before reading
 the body. `Ollama.Native.Client.Stream` uses `Ollama.Native.Framing` to split
 bounded NDJSON records and applies the selected decoder to each nonblank
-record. See the pinned [API streaming Chat contract](https://github.com/black-belt-badger/ollama-api/blob/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6/docs/user/public-api-guide.md#display-the-same-answer-a-piece-at-a-time).
+record. See the pinned [API streaming Chat contract](https://github.com/black-belt-badger/ollama-api/blob/4733e4d47d3b259fe4c00942835c35a8dae3b724/docs/user/public-api-guide.md#display-the-same-answer-a-piece-at-a-time).
 
 - **Completion.** A terminal record supplies `ChatFinal`, which can carry a
   final delta. `runStreamWithTerminal` invokes the terminal handler once and
