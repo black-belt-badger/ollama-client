@@ -29,8 +29,9 @@ Repeated property checks can use a literal that satisfies all their
 constraints, with each required key emitted once. Literal checks preserve
 nested disjoint choices and evaluate named branches against the literal.
 A branch whose input shape cannot match fails without following its
-references. Revisiting a named codec on the same value leaves the match
-unresolved. Recursion into a smaller value can continue.
+references. If the codec would revisit a named branch on the same input,
+the literal proof fails before dispatch. Fields and unions are checked in
+decoder order. Recursion into a smaller value can continue.
 Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
 Disjoint codecs still require exactly one successful decode. The codec
 selects the branch before Client applies map key checks to a repeated

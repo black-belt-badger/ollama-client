@@ -354,6 +354,22 @@ spec = describe "structured output recipe" $ do
       it "rejects a disjoint literal proof that revisits a reference on the same input" $
         timeout 2000000 (expectSchemaRejection runCyclic) `shouldReturn` Just ()
 
+  forM_ [ ("/api/chat", runChat @CyclicOrderedLiteral, runChat @CyclicObjectLiteral, runChat @MissingFirstLiteral)
+        , ("/api/generate", runGenerate @CyclicOrderedLiteral, runGenerate @CyclicObjectLiteral,
+           runGenerate @MissingFirstLiteral) ] $
+    \(path, runOrdered, runObject, runMissingFirst) -> describe ("recursive literal check order for " ++ show path) $ do
+      it "rejects a cycle in a disjoint choice before checking an ordered fallback" $
+        timeout 2000000 (expectSchemaRejection runOrdered) `shouldReturn` Just ()
+
+      it "rejects a cycle reached before a missing field in the same object" $
+        timeout 2000000 (expectSchemaRejection runObject) `shouldReturn` Just ()
+
+      it "selects the fallback if a missing field prevents reaching the cycle" $ do
+        let payload = "{\"choice\":{\"token\":\"circle\"}}"
+            checkSchema schema = atKeys ["properties", "choice", "const"] schema `shouldBe` Just tokenObject
+        timeout 2000000 (withReply path checkSchema 200 (envelope path payload) runMissingFirst)
+          `shouldReturn` Just (Right MissingFirstLiteral)
+
   forM_ [("/api/chat", runChat @DateWithNamedAlternative, runChat @DateWithNamedItems,
           runChat @AmbiguousDateWithNamedItems, runChat @ImpossibleDateWithNamedAlternative),
          ("/api/generate", runGenerate @DateWithNamedAlternative, runGenerate @DateWithNamedItems,
@@ -900,6 +916,42 @@ instance HasCodec CyclicLiteralUnion where
         (disjointEitherCodec cyclic (codec @Text))
         (literalTextCodec "circle")
       cyclic = named "Cycle" cyclic :: JSONCodec Text
+
+data CyclicOrderedLiteral = CyclicOrderedLiteral deriving (Eq, Show)
+
+instance HasCodec CyclicOrderedLiteral where
+  codec = object "Cyclic choice before an ordered fallback" $
+    CyclicOrderedLiteral <$ intersectLiteral (JSON.String "circle") branches (const (Right "circle"))
+    where
+      branches = eitherCodec (disjointEitherCodec cyclic (codec @Text)) (literalTextCodec "circle")
+      cyclic = named "Cycle" cyclic :: JSONCodec Text
+
+data CyclicObjectLiteral = CyclicObjectLiteral deriving (Eq, Show)
+
+instance HasCodec CyclicObjectLiteral where
+  codec = tokenLiteral ((,) <$> tokenField <*> requiredFlag) CyclicObjectLiteral
+
+data MissingFirstLiteral = MissingFirstLiteral deriving (Eq, Show)
+
+instance HasCodec MissingFirstLiteral where
+  codec = tokenLiteral (flip (,) <$> requiredFlag <*> tokenField) MissingFirstLiteral
+
+tokenLiteral :: ObjectCodec (Text, Bool) (Text, Bool) -> a -> JSONCodec a
+tokenLiteral fields result = object "Recursive token beside a required field" $
+  result <$ intersectLiteral tokenObject branches (const (Right tokenObject))
+  where
+    branches = disjointEitherCodec (object "Token branch" fields) codec
+
+tokenField :: ObjectCodec (Text, Bool) Text
+tokenField = requiredFieldWith' "token" token .= fst
+  where
+    token = named "Token" $ dimapCodec (either id id) Left (eitherCodec (literalTextCodec "stop") token)
+
+requiredFlag :: ObjectCodec (Text, Bool) Bool
+requiredFlag = requiredField' "required" .= snd
+
+tokenObject :: JSON.Value
+tokenObject = JSON.object ["token" JSON..= JSON.String "circle"]
 
 newtype FoldedKey = FoldedKey Text deriving (Eq, Ord, Show, JSON.FromJSON, JSON.ToJSON)
 

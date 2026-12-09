@@ -25,7 +25,7 @@ import Data.Aeson
   )
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Pair, Parser, parseMaybe)
+import Data.Aeson.Types (IResult (..), Pair, Parser, iparse, parseMaybe)
 import Data.Char (isAlphaNum, isAscii)
 import Data.Coerce (Coercible, coerce)
 import Data.Containers.ListUtils (nubOrd)
@@ -208,36 +208,24 @@ replaceFieldChecks literals schema = case schema of
     keepComments (CommentSchema comment field) = CommentSchema comment . keepComments field
     keepComments _ = id
 
--- Track ordinary parsing and key validity independently. In an unresolved
--- match the key evidence describes the case where that branch succeeds.
--- A choice can definitely decode without a known output when an unresolved
--- preferred branch precedes a successful fallback.
-data LiteralMatch a = NoMatch | Unresolved All | Matches All (Maybe a)
+-- Keep a required recursive step distinct from ordinary parser failure.
+-- A later field or fallback cannot rescue a parser that never reaches it.
+-- Key validity is checked only after ordinary parsing selects a branch.
+data LiteralMatch a = NoMatch | RecursiveMatch | Matches All a
 
 instance Functor LiteralMatch where
   fmap _ NoMatch = NoMatch
-  fmap _ (Unresolved keys) = Unresolved keys
-  fmap f (Matches keys value) = Matches keys (fmap f value)
+  fmap _ RecursiveMatch = RecursiveMatch
+  fmap f (Matches keys value) = Matches keys (f value)
 
 instance Applicative LiteralMatch where
-  pure = Matches mempty . Just
+  pure = Matches mempty
   NoMatch <*> _ = NoMatch
-  _ <*> NoMatch = NoMatch
-  Matches left f <*> Matches right value = Matches (left <> right) (f <*> value)
-  Unresolved left <*> rhs = Unresolved (left <> literalKeyChecks rhs)
-  lhs <*> Unresolved right = Unresolved (literalKeyChecks lhs <> right)
-
-literalKeyChecks :: LiteralMatch a -> All
-literalKeyChecks result = case result of
-  NoMatch -> mempty
-  Unresolved keys -> keys
-  Matches keys _ -> keys
-
-addLiteralKeyChecks :: All -> LiteralMatch a -> LiteralMatch a
-addLiteralKeyChecks keys result = case result of
-  NoMatch -> NoMatch
-  Unresolved other -> Unresolved (keys <> other)
-  Matches other value -> Matches (keys <> other) value
+  RecursiveMatch <*> _ = RecursiveMatch
+  Matches left f <*> result = case result of
+    NoMatch -> NoMatch
+    RecursiveMatch -> RecursiveMatch
+    Matches right value -> Matches (left <> right) (f value)
 
 matchLiteral :: Codec context input output -> context -> LiteralMatch output
 matchLiteral = matchLiteralAt Set.empty
@@ -248,7 +236,7 @@ matchLiteralAt active original
   | not (hasReference original) = matchParser original
   | otherwise = \input -> case original of
       ReferenceCodec name inner
-        | Set.member name active -> Unresolved (All False)
+        | Set.member name active -> RecursiveMatch
         | otherwise -> matchLiteralAt (Set.insert name active) inner input
       CommentCodec _ inner -> sameValue inner input
       ArrayOfCodec _ inner -> case input of
@@ -288,43 +276,41 @@ matchLiteralAt active original
     sameValue = matchLiteralAt active
     matchParser codec value = case parseMaybe (runWriterT . decodeChecked codec) value of
       Nothing -> NoMatch
-      Just (decoded, keys) -> Matches keys (Just decoded)
+      Just (decoded, keys) -> Matches keys decoded
     checkOutput f result = case result of
       NoMatch -> NoMatch
-      Matches keys (Just value) -> maybe NoMatch (Matches keys . Just) (f value)
-      Matches keys Nothing -> Unresolved keys
-      Unresolved keys -> Unresolved keys
+      RecursiveMatch -> RecursiveMatch
+      Matches keys value -> maybe NoMatch (Matches keys) (f value)
 
 literalChoice :: Union -> LiteralMatch a -> LiteralMatch a -> LiteralMatch a
-literalChoice PossiblyJointUnion left right = case left of
-  Matches _ _ -> left
-  NoMatch -> right
-  Unresolved keys -> case right of
-    Matches other _ -> Matches (keys <> other) Nothing
-    _ -> Unresolved (keys <> literalKeyChecks right)
-literalChoice DisjointUnion left right = case (left, right) of
-  (Matches _ _, Matches _ _) -> NoMatch
-  (NoMatch, _) -> right
-  (_, NoMatch) -> left
-  (Unresolved _, Matches keys _) -> Unresolved keys
-  (Matches keys _, Unresolved _) -> Unresolved keys
-  (Unresolved leftKeys, Unresolved rightKeys) -> Unresolved (leftKeys <> rightKeys)
+literalChoice _ NoMatch right = right
+literalChoice _ RecursiveMatch _ = RecursiveMatch
+literalChoice PossiblyJointUnion left _ = left
+literalChoice DisjointUnion left right = case right of
+  NoMatch -> left
+  RecursiveMatch -> RecursiveMatch
+  Matches _ _ -> NoMatch
 
 matchLiteralMap :: forall map key value output.
   ( Coercible (map key value) output, FromJSONKey key, ToJSONKey key
-  , FromJSON1 (map key), Traversable (map key) )
-  => (map key (LiteralMatch value) -> Int) -> JSONCodec value -> Value -> LiteralMatch output
+  , FromJSON1 (map key), Functor (map key), Foldable (map key) )
+  => (map key (value, All) -> Int) -> JSONCodec value -> Value -> LiteralMatch output
 matchLiteralMap size inner input@(Object fields) =
-  case parseMaybe (liftParseJSON Nothing (pure . matchLiteral inner)
-    (const (fail "Expected object map keys"))) input of
-    Nothing -> NoMatch
-    Just entries
-      | size entries == KeyMap.size fields ->
-          addLiteralKeyChecks (All (mapKeysRoundTrip @key fields)) (coerce <$> sequenceA entries)
-      -- A collision invalidates the keys. Check every source value in case
-      -- the collapsed map lost evidence of an ordinary parse failure.
-      | otherwise -> addLiteralKeyChecks (All False) $
-          (\_ values -> coerce values) <$> traverse (matchLiteral inner) fields <*> sequenceA entries
+  case iparse (liftParseJSON Nothing matchEntry (const (fail "Expected object map keys"))) input of
+    IError _ message
+      | message == recursiveEntry -> RecursiveMatch
+      | otherwise -> NoMatch
+    ISuccess entries ->
+      let keys = All (mapKeysRoundTrip @key fields && size entries == KeyMap.size fields) <> foldMap snd entries
+      in Matches keys (coerce (fmap fst entries))
+  where
+    -- Aeson's value parser runs in source-key order, before key conversion
+    -- can collapse entries. Preserve the first failure in that traversal.
+    matchEntry value = case matchLiteral inner value of
+      NoMatch -> fail "Map value does not match the literal"
+      RecursiveMatch -> fail recursiveEntry
+      Matches keys decoded -> pure (decoded, keys)
+    recursiveEntry = "Recursive map value during literal matching"
 matchLiteralMap _ _ _ = NoMatch
 
 hasReference :: Codec context input output -> Bool
