@@ -18,6 +18,6 @@ extra-deps:
   - ram-0.22.1
   - tls-2.4.9
   - git: https://github.com/black-belt-badger/ollama-api.git
-    commit: 2abdd0d9ec17dcfbf286960f5a681fd9d97221b6
+    commit: 4733e4d47d3b259fe4c00942835c35a8dae3b724
 packages:
   - ../..

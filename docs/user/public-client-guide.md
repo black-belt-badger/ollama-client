@@ -10,12 +10,19 @@ needs no Ollama process, downloaded model or credentials.
 
 From the root of a Git checkout, use the locked default plan with
 GHC 9.10.3, Stack 3.11.1 and Hpack 0.39.6 on your path. The first run may
-download build dependencies.
+download build dependencies. These commands use Bash and clear inherited
+Hspec settings for the recipe.
 
-```sh
-stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write test \
-  ollama-client:test:client-spec --run-tests --rerun-tests \
-  --ta='--match "Chat recipe from the guide"'
+```bash
+(
+  set -e
+  for option in ${!HSPEC_@}; do unset "$option"; done
+  plan=(--stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write)
+  stack "${plan[@]}" build ollama-client:test:client-spec --test --no-run-tests --no-copy-bins
+  dist=$(stack "${plan[@]}" path --dist-dir)
+  "$dist/build/client-spec/client-spec" --ignore-dot-hspec --fail-on=empty \
+    --match 'Chat recipe from the guide'
+)
 ```
 
 From the root of an unpacked Client source archive, use Cabal. The
@@ -23,11 +30,14 @@ archive quickstart was tested on Linux with GHC 9.10.3 and cabal-install
 3.16.1.0. Put the matching API archive in the parent directory and create the
 [`cabal.project` shown below](#select-packages) in the unpacked Client
 directory. Change its `packages:` line to
-`packages: . ../ollama-api-0.1.2.0.tar.gz`. Then run:
+`packages: . ../ollama-api-0.1.3.0.tar.gz`. Then run:
 
-```sh
-cabal test ollama-client:test:client-spec --enable-tests \
-  --test-show-details=direct --test-options='--match "Chat recipe from the guide"'
+```bash
+(
+  for option in ${!HSPEC_@}; do unset "$option"; done
+  cabal test ollama-client:test:client-spec --enable-tests --test-show-details=direct \
+    --test-options='--ignore-dot-hspec --fail-on=empty --match "Chat recipe from the guide"'
+)
 ```
 
 Both commands report `1 example, 0 failures`. The test calls `ask` from the
@@ -50,14 +60,13 @@ Next, [configure a live server](#configure-a-live-server),
 
 Declare both `ollama-api` and `ollama-client` in your application's
 `build-depends` when you import the prepared contracts and their executor.
-Client `0.1.0.0` requires `ollama-api ^>= 0.1.2.0` (at least `0.1.2.0`
-and below `0.2`). For a local rehearsal before the
+Client `0.1.0.0` requires `ollama-api >= 0.1.3.0 && < 0.2`. For a local rehearsal before the
 [coordinated first release](https://github.com/black-belt-badger/ollama-api/issues/25),
 place both matching archives beside your application's Cabal file and add
 this `cabal.project`:
 
 ```cabal
-packages: . ollama-api-0.1.2.0.tar.gz ollama-client-0.1.0.0.tar.gz
+packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
 constraints:
   text-iso8601 >= 0.1.1.2,
   crypton-x509 >= 1.9.1,
@@ -65,7 +74,7 @@ constraints:
 ```
 
 For the locked development input, build the API archive with `cabal sdist`
-from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/c1cb4a9c6287ba3976c48261fe85cd6bf2853857).
+from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/4733e4d47d3b259fe4c00942835c35a8dae3b724).
 Match release candidates to their recorded revisions. A GitHub release
 with the same version can contain different source.
 
@@ -95,18 +104,26 @@ uses system certificate trust and verifies hostnames.
 `setServer` takes the origin, an optional configured-server bearer source
 and the server-account policy. Keep `DenyServerAccount` unless the
 application explicitly permits using that server's signed-in account.
-The `customServer` example demonstrates that opt-in. For direct
+The policy gates operations declared by the API to require
+`SignedInServerAccount`. `ConfiguredServer` selects the HTTP origin.
+That origin can forward explicit Cloud model references and execute
+remote-backed Chat and Generate models. The configured-server account
+policy has no control over such forwarding. The `customServer` example
+demonstrates the account opt-in. For direct
 authenticated requests prepared for `OllamaCloud`, use `setCloudBearer`
 with a caller-supplied `BearerSource` as in `authorizedCloud`. This
 credential is for `https://ollama.com`; the public catalog example
 `publicCatalog` skips credential lookup.
 
 `withClient` admits calls up to its configured concurrency limit and waits
-for admitted calls on exit. Escaped handles return `ClientClosed`. Each
-invocation makes at most one request. To change limits, update
+for admitted calls on exit. Escaped handles return `ClientClosed` from
+admission. The Client sends at most one HTTP request per invocation. A
+configured server controls its own downstream requests. To change limits, update
 `defaultLimits` and validate the record with `setLimits` as in
 `longerStartup`. Defaults are 32 concurrent calls, 30 minutes per
-invocation, 120 seconds through headers and 120 seconds per idle body
-read. Accepted single bodies are limited to 32 MiB and stream records to
+admitted call, 120 seconds through headers and 120 seconds per idle body
+read. The [structured-output helpers](cookbook.md#decode-structured-output)
+derive their schema before admission and decode generated text after release.
+Accepted single bodies are limited to 32 MiB and stream records to
 8 MiB. Uploads and aggregate staging are limited independently to 1 GiB
 and 2 GiB.

@@ -6,7 +6,7 @@ module Ollama.Native.Client.Upload where
 
 import Control.Concurrent.STM
 import Control.Exception
-import Control.Monad (unless, when)
+import Control.Monad (unless, void, when)
 import qualified Crypto.Hash.SHA256 as SHA256
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
@@ -18,10 +18,12 @@ import Ollama.BlobDigest (BlobDigest, blobDigestText)
 import Ollama.Native.Client.Config
 import Ollama.Native.Client.Runtime
 import qualified Ollama.Native.Operations as API
-import System.Directory (getTemporaryDirectory, removeFile)
+import System.Directory (getTemporaryDirectory, removeDirectory, removeFile)
 import System.IO
-import System.Posix.Files (getFdStatus, isRegularFile)
+import System.IO.Error (isDoesNotExistError)
+import System.Posix.Files (deviceID, fileID, getFdStatus, getSymbolicLinkStatus, isRegularFile)
 import System.Posix.IO (OpenFileFlags (nonBlock), OpenMode (ReadOnly), closeFd, defaultFileFlags, fdToHandle, openFd)
+import System.Posix.Temp (mkdtemp)
 import System.Posix.Types (Fd)
 
 -- | Supply immutable bytes or a file to copy and verify before dispatch.
@@ -117,20 +119,43 @@ withInput invocation path use = mask $ \restore -> do
   pure result
 
 withSnapshot :: Resources -> Invocation -> (Handle -> IORef Word64 -> IO a) -> IO a
-withSnapshot resources invocation use = mask $ \restore -> do
+withSnapshot = withSnapshotUsing removeFile
+
+-- The unlink seam permits testing failure after exclusive file creation.
+withSnapshotUsing :: (FilePath -> IO ()) -> Resources -> Invocation
+  -> (Handle -> IORef Word64 -> IO a) -> IO a
+withSnapshotUsing unlink resources invocation use = mask $ \restore -> do
   reserved <- newIORef 0
   let staging = atPhase invocation UploadPreflight StagingFailed
-  dir <- staging getTemporaryDirectory
-  (name, snapshot) <- staging (openBinaryTempFile dir "ollama-client-blob")
+      release = recordCleanup invocation SnapshotRelease
+  base <- staging getTemporaryDirectory
+  -- The private directory prevents other users with access to the shared
+  -- temporary directory from swapping entries during the identity check.
+  dir <- staging (mkdtemp (base ++ "/ollama-client-blob.XXXXXX"))
+  let removeDir = void (release (removeDirectory dir))
+  (name, snapshot) <- preserveFault invocation (staging (openBinaryTempFile dir "snapshot"))
+    `onException` removeDir
   let reclaim = do
-        closed <- recordCleanup invocation SnapshotRelease (hClose snapshot)
+        closed <- release (hClose snapshot)
         when closed $ do
           used <- readIORef reserved
           atomically $ modifyTVar' (stagedBytes resources) (subtract used)
-      unlink = staging (removeFile name)
-  -- GHC makes the temporary file exclusively with mode 0600. POSIX unlink
-  -- leaves only our open handle; it also reclaims the object on process exit.
-  preserveFault invocation unlink `onException` reclaim
+      removeOwned identity = do
+        current <- tryJust (\err -> if isDoesNotExistError err then Just () else Nothing)
+          (getSymbolicLinkStatus name)
+        case current of
+          Right status | identity == (deviceID status, fileID status) -> removeFile name
+          _ -> pure ()
+      unlinkSnapshot = do
+        status <- staging (getSymbolicLinkStatus name)
+        let identity = (deviceID status, fileID status)
+        -- Keep the original open until after any retry, so its inode
+        -- cannot be reused by an entry that replaces it.
+        preserveFault invocation (staging (unlink name))
+          `onException` void (release (removeOwned identity))
+  (preserveFault invocation unlinkSnapshot `finally` removeDir) `onException` reclaim
+  -- POSIX unlink leaves only our open handle. No file data is copied until
+  -- the directory entry has been removed.
   preserveFault invocation (restore (use snapshot reserved)) `finally` reclaim
 
 copySnapshot :: Resources -> Invocation -> IO ByteString -> (ByteString -> IO ()) -> IORef Word64

@@ -21,6 +21,7 @@ import Ollama.Native.Operations
 import Ollama.Reply (replyValue)
 import qualified OllamaExamples as Examples
 import qualified Network.HTTP.Client as HTTP
+import qualified Network.HTTP.Client.Internal as HTTP
 import qualified Network.Socket as Socket
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.IO.Temp (withSystemTempDirectory)
@@ -405,6 +406,32 @@ spec = do
         withCloseTransports closeSocket server $ \settings cfg ->
           withClientTransport settings cfg $ \client ->
             Client.runSingle client prepareRootHead `shouldReturn` Left expected
+    it "attempts both response release steps and reports one classification with the original outcome" $
+      forM_ [(True, False), (False, True), (True, True)] $ \(failLogical, failPhysical) ->
+        forM_ [200, 503] $ \code -> do
+          releases <- newIORef ([] :: [String])
+          let record name fails = do
+                modifyIORef' releases (++ [name])
+                if fails then ioError (userError ("private " ++ name ++ " sentinel")) else pure ()
+              closeSocket socket = Socket.close' socket >> record "physical" failPhysical
+              transport recorder = (transportSettings (pure mempty) closeSocket recorder)
+                { HTTP.managerModifyResponse = \response -> pure response
+                    { HTTP.responseClose' = HTTP.ResponseClose
+                        (HTTP.responseClose response >> record "logical" failLogical) } }
+              server peer = do
+                _ <- readRequest peer
+                sendHeaders peer code [("Connection", "close"), ("Content-Length", "0")]
+                waitForClose peer
+              expected
+                | code == 200 = Client.ClientError (Client.CleanupFailed Client.ResponseRelease) Client.Release
+                    (Client.KnownSuccess code) Nothing
+                | otherwise = Client.ClientError (Client.UnexpectedStatus code) Client.OpenThroughHeaders
+                    (Client.ReceivedStatus code) (Just Client.ResponseRelease)
+          withHttp server $ \port -> do
+            cfg <- localAt port
+            withClientTransport transport cfg $ \client ->
+              Client.runSingle client prepareRootHead `shouldReturn` Left expected
+          readIORef releases `shouldReturn` ["logical", "physical"]
     it "uses the optional-body rule while rejecting whitespace as an empty body" $ do
       model <- fixtureModel
       let operation = prepareCopy (CopyRequest model model)

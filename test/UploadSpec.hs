@@ -14,13 +14,13 @@ import Fixture
 import qualified Network.HTTP.Client as HTTP
 import qualified Network.HTTP.Client.Internal as HTTP
 import Ollama.Native.Client.Runtime (runInvocation, withClientSettings, withClientTransport)
-import Ollama.Native.Client.Upload (chunkSize, copySnapshot, rewindSnapshot, withInput, withSnapshot)
+import Ollama.Native.Client.Upload (chunkSize, copySnapshot, rewindSnapshot, withInput, withSnapshot, withSnapshotUsing)
 import qualified Crypto.Hash.SHA256 as SHA256
 import qualified Ollama.Native.Client as Client
 import Ollama.Native.Contracts (BlobUpload (..))
 import Ollama.Native.Operations (prepareVersionHead)
 import qualified OllamaExamples as Examples
-import System.Directory (listDirectory, removeFile, renameFile)
+import System.Directory (getFileSize, listDirectory, removeFile, renameFile)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
 import System.IO (hClose)
@@ -91,6 +91,33 @@ spec = describe "digest-verified uploads" $ do
       Examples.sendBytes client digest "" >>= shouldFail (Client.UnexpectedStatus status)
         Client.OpenThroughHeaders (Client.ReceivedStatus status)
     length <$> readIORef captured `shouldReturn` 4
+
+  it "reclaims its empty snapshot after an injected unlink failure" $
+    withSystemTempDirectory "ollama-unlink" $ \directory -> withTemporaryDirectory directory $
+      Client.withClient Client.localConfig $ \client -> do
+        let unlink path = do
+              getFileSize path `shouldReturn` 0
+              ioError (userError "private unlink sentinel")
+        result <- runInvocation client $ \resources invocation ->
+          withSnapshotUsing unlink resources invocation (\_ _ -> expectationFailure "unlink failure allowed staging")
+        shouldFail Client.StagingFailed Client.UploadPreflight Client.Unsent result
+        show result `shouldNotContain` "private unlink sentinel"
+        listDirectory directory `shouldReturn` []
+
+  it "preserves a replacement at a failed snapshot unlink path" $
+    withSystemTempDirectory "ollama-unlink-replacement" $ \directory -> withTemporaryDirectory directory $
+      Client.withClient Client.localConfig $ \client -> do
+        replaced <- newEmptyMVar
+        let unlink path = do
+              removeFile path
+              BS.writeFile path "replacement"
+              putMVar replaced path
+              ioError (userError "private unlink sentinel")
+        result <- runInvocation client $ \resources invocation ->
+          withSnapshotUsing unlink resources invocation (\_ _ -> expectationFailure "unlink failure allowed staging")
+        result `shouldBe` Left (Client.ClientError Client.StagingFailed Client.UploadPreflight Client.Unsent
+          (Just Client.SnapshotRelease))
+        takeMVar replaced >>= \path -> BS.readFile path `shouldReturn` "replacement"
 
   it "uses identical verified private bytes after overwrite, replacement and unlink" $
     withSystemTempDirectory "ollama-snapshot" $ \directory -> withTemporaryDirectory directory $ do

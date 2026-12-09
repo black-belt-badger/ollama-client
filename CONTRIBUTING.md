@@ -23,8 +23,9 @@ and [GitHub Copilot](.github/copilot-instructions.md) points to it. Follow the
 a Git checkout, open `.agents/README.md` for tool-specific configuration and
 discovery walkthroughs.
 
-The setup follows [Ollama API at `c1cb4a9`](https://github.com/black-belt-badger/ollama-api/tree/c1cb4a9c6287ba3976c48261fe85cd6bf2853857),
-which adopted the Areion provider layout. The source archive includes the
+The setup uses the Areion provider layout also used by
+[Ollama API at `4733e4d`](https://github.com/black-belt-badger/ollama-api/tree/4733e4d47d3b259fe4c00942835c35a8dae3b724).
+The source archive includes the
 shared rules entry point and contributor guidance. Native provider settings,
 profiles, hooks, and verification tooling are available from the Git checkout.
 
@@ -34,26 +35,33 @@ From the root of a Git checkout on Linux, put GHC and Haddock 9.10.3, Stack
 3.11.1, cabal-install 3.16.1.0 and Hpack 0.39.6 on `PATH`. Install Git, Bash,
 GNU coreutils, diff, GNU gzip, OpenSSL, zlib development headers and ICU's
 `uconv` (`icu-devtools` on Debian or Ubuntu). The first run may download
-dependencies from the checked-in Stack locks. Allow space for two archive
-builds in the checkout.
+dependencies from the checked-in Stack locks. Allow space for both source
+archives and the Cabal archive build in the checkout.
 
 ```sh
 ./tools/verify-release
 ```
 
 The verifier checks both Hpack manifests before Stack loads the respective
-projects. It runs seeded offline tests, verifies the API builder inventory
+projects. It runs seeded offline tests with `HSPEC_*` settings and
+`.hspec` files disabled. It invokes the checkout suite directly so Stack's
+local test arguments cannot skip execution, and records the QuickCheck
+results in `checkout-tests.log`. Run `./tools/check-test-isolation` to replay
+release verification under local Stack and Hspec settings that request a
+dry run or filter the suite. The verifier checks the API builder inventory
 against the locked API unit, and checks checkout links and rendered Haddock.
 It stages fresh Cabal and Stack `sdist` archives after checking gzip and TAR
-integrity, the Cabal inventory and checkout file bytes. For each extraction,
-it checks shipped links, builds and tests Client, installs the library and
-Haddock, and compiles and runs the independent example consumer with the
-locked API. It compiles the live recipe and exercises negative probes for
-installed hidden modules.
+integrity, the Cabal inventory and checkout file bytes. The Cabal inventory
+and archive commands ignore parent Cabal projects. The verifier checks links
+in both extracted archives and configures the Cabal extraction once to test,
+generate Haddock, copy and register the library. It compiles and runs the
+independent example consumer with the locked API, compiles the live recipe,
+and exercises negative probes for installed hidden modules.
 
-Edit the user guides in Markdown. Haddock links to a pinned GitHub revision.
-The same guides ship in the package for offline reading. When updating a
-reader link, verify its pinned destination and the shipped Markdown heading.
+Edit the user guides in Markdown. Haddock links to a pinned GitHub revision
+and to the shipped offline Chat guide. Keep the pinned guide commit in the
+history of the delivered revision. When updating a reader link, verify its
+pinned destination and the shipped Markdown heading.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
 cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories
@@ -81,6 +89,13 @@ output. Also set `OLLAMA_GBNF_ACCEPTS` to a recognizer that takes a GBNF file
 path and a JSON sample as arguments, exits 0 on acceptance and 1 on rejection,
 and uses a different status for other errors. Run the structured-output
 recipe from the [cookbook](docs/user/cookbook.md#decode-structured-output).
+
+On Linux, `./tools/build-grammar-probe` builds both roles into one binary
+using C++17 and the llama.cpp GBNF implementation selected by
+[the pinned Ollama server](https://github.com/ollama/ollama/blob/8ae8acb81afba9c3c67adf08190964eb7d1207ef/LLAMA_CPP_VERSION).
+Set both variables to the printed path before running the verifier. CI
+enables these checks on the default GHC job for proposed merges and main
+pushes. Other jobs and offline runs report the optional probes as pending.
 
 ## Reproduce a CI job
 

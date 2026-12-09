@@ -67,7 +67,19 @@ jobs:
           key: stack-snapshots-v3-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'packaging/stack/*.yaml', 'packaging/stack/*.yaml.lock', 'tools/package.yaml', 'tools/stack.yaml', 'tools/stack.yaml.lock') }}
           restore-keys: |
             stack-snapshots-v3-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-
+      - name: Enable the pinned Ollama grammar checks
+        if: matrix.ghc == '9.10.3' && (matrix.revision == 'merge' || github.event_name == 'push')
+        shell: bash
+        run: |
+          probe=$(./tools/build-grammar-probe)
+          printf 'OLLAMA_SCHEMA_TO_GRAMMAR=%s\nOLLAMA_GBNF_ACCEPTS=%s\n' "$probe" "$probe" >> "$GITHUB_ENV"
       - name: Verify source package and archive consumers
         env:
           EXPECTED_SHA: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}
-        run: ./tools/verify-release ${{ matrix.ghc }}
+          VERIFY_GHC: ${{ matrix.ghc }}
+        run: |
+          if [[ "$VERIFY_GHC" == 9.10.3 ]]; then
+            ./tools/check-test-isolation "$VERIFY_GHC"
+          else
+            ./tools/verify-release "$VERIFY_GHC"
+          fi

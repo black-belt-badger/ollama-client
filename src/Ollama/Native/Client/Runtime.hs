@@ -46,7 +46,8 @@ data ProtocolFailure
   | InconsistentEmbeddingWidth Int Int Int | UnsupportedContentEncoding
   deriving (Eq, Show)
 
--- | An owned resource whose release reported a failure.
+-- | An owned resource whose release reported a failure. Logical response
+-- close and physical connection close both report 'ResponseRelease'.
 data CleanupFailure = ResponseRelease | SourceRelease | SnapshotRelease
   deriving (Eq, Show)
 
