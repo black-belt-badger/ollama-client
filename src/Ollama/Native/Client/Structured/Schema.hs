@@ -13,7 +13,7 @@ import Autodocodec
 import qualified Autodocodec as Codec
 import Autodocodec.Aeson.Decode (parseJSONContextVia)
 import Autodocodec.Schema
-  ( JSONSchema (..), KeyRequirement (..), ObjectSchema (..), jsonSchemaVia, validateAccordingTo )
+  ( JSONSchema (..), KeyRequirement (..), ObjectSchema (..), jsonSchemaVia )
 import Control.Monad (foldM, forM, guard)
 import Control.Monad.State.Strict (StateT (..), evalStateT, gets, modify')
 import Control.Monad.Writer.Strict (Writer, WriterT (..), lift, runWriter, tell)
@@ -21,7 +21,7 @@ import Data.Aeson
   ( FromJSON1 (liftParseJSON), FromJSONKey (fromJSONKey)
   , FromJSONKeyFunction (FromJSONKeyCoerce, FromJSONKeyText), Key
   , ToJSONKey (toJSONKey), ToJSONKeyFunction (ToJSONKeyText)
-  , Value (Array, Number, Object, String), object, toJSON, withArray, withObject, (.:), (.=)
+  , Value (Array, Object, String), object, toJSON, withArray, withObject, (.:), (.=)
   )
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
@@ -35,7 +35,7 @@ import Data.Int (Int64)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, listToMaybe)
+import Data.Maybe (listToMaybe)
 import Data.Monoid (All (..))
 import Data.Proxy (Proxy (..))
 import qualified Data.Set as Set
@@ -108,7 +108,7 @@ objectSchema codec = do
   (schema, checks) <- projectObject codec
   pure (replaceFieldChecks (Map.mapMaybe exactIntersection checks) schema)
 
-data FieldCheck = FieldCheck JSONSchema (Maybe (Value -> Bool))
+data FieldCheck = FieldCheck JSONSchema (Value -> LiteralMatch ())
 
 data LiteralIntersection = MatchingLiteral Value | EmptyIntersection Value
 
@@ -145,20 +145,22 @@ projectField :: Text -> KeyRequirement -> ValueCodec input output -> Maybe Text
   -> SchemaProjection (ObjectSchema, FieldChecks)
 projectField key presence field doc = do
   schema <- valueSchema field
-  let matcher = (isJust . parseMaybe (parseJSONContextVia field)) <$ guard (not (hasReference field))
+  let matcher = fmap (const ()) . matchLiteral field
   pure (ObjectKeySchema key presence schema doc, Map.singleton key (FieldCheck schema matcher :| []))
 
--- A codec's schema may omit a parser constraint. When the property codecs
--- can be checked directly, use their actual union semantics to prove a
--- repeated-property literal. Leave references to the conservative matcher.
+-- A codec's schema may omit a parser constraint. Require a definite match
+-- from every original field codec before collapsing a repeated property.
 exactIntersection :: NonEmpty FieldCheck -> Maybe LiteralIntersection
 exactIntersection checks = case nubOrd [stripComments schema | FieldCheck schema _ <- toList checks] of
   _ : _ : _ -> do
     literal <- listToMaybe [value | FieldCheck schema _ <- toList checks
                                   , ValueSchema value <- [stripComments schema]]
-    matchers <- traverse (\(FieldCheck _ matcher) -> matcher) checks
-    pure (if all ($ literal) matchers then MatchingLiteral literal else EmptyIntersection literal)
+    pure (if all (accepts literal) checks then MatchingLiteral literal else EmptyIntersection literal)
   _ -> Nothing
+  where
+    accepts value (FieldCheck _ matcher) = case matcher value of
+      Matches _ -> True
+      _ -> False
 
 stripComments :: JSONSchema -> JSONSchema
 stripComments = snd . schemaComments
@@ -175,17 +177,109 @@ replaceFieldChecks literals schema = case schema of
   ObjectAllOfSchema fields -> ObjectAllOfSchema (replaceFieldChecks literals <$> fields)
   _ -> schema
   where
-    replace field (MatchingLiteral value) = keepComments field (ValueSchema value)
+    replace field (MatchingLiteral value) = keepDefinitions field (keepComments field (ValueSchema value))
     replace field (EmptyIntersection value)
       | stripComments field == literal = field
       -- Keep the literal alongside an impossible check. Normalization fails
       -- if this property reaches rendering, but an enclosing literal can
       -- still select another branch and discard the unsatisfiable one.
-      | otherwise = keepComments field (OneOfSchema (literal :| [literal]))
+      | otherwise = keepDefinitions field (keepComments field (OneOfSchema (literal :| [literal])))
       where
         literal = ValueSchema value
+    -- Another field may refer to a definition first declared inside this
+    -- property, including one in a branch ruled out by the literal.
+    keepDefinitions field replacement =
+      case runWriter (collectDefinitions field) of
+        (_, ([], _)) -> replacement
+        (_, (definitions, _)) -> WithDefSchema (Map.fromList definitions) replacement
     keepComments (CommentSchema comment field) = CommentSchema comment . keepComments field
     keepComments _ = id
+
+-- A choice can definitely decode without a known output when an unresolved
+-- preferred branch precedes a successful fallback. Only a known output can
+-- be passed to a fallible transformation or used in an equality check.
+data LiteralMatch a = NoMatch | Unresolved | Matches (Maybe a)
+
+instance Functor LiteralMatch where
+  fmap _ NoMatch = NoMatch
+  fmap _ Unresolved = Unresolved
+  fmap f (Matches value) = Matches (fmap f value)
+
+instance Applicative LiteralMatch where
+  pure = Matches . Just
+  NoMatch <*> _ = NoMatch
+  _ <*> NoMatch = NoMatch
+  Matches f <*> Matches value = Matches (f <*> value)
+  _ <*> _ = Unresolved
+
+matchLiteral :: forall context input output. Codec context input output -> context -> LiteralMatch output
+matchLiteral original
+  | not (hasReference original) = matchParser (parseJSONContextVia original)
+  | otherwise = \input -> case original of
+      ReferenceCodec _ _ -> Unresolved
+      CommentCodec _ inner -> matchLiteral inner input
+      ArrayOfCodec _ inner -> case input of
+        Array items -> coerce <$> traverse (matchLiteral inner) items
+        _ -> NoMatch
+      ObjectOfCodec _ inner -> case input of
+        Object fields -> matchLiteral inner fields
+        _ -> NoMatch
+      MapCodec inner -> matchLiteralMap @Map.Map Map.size inner input
+      HashMapCodec inner -> matchLiteralMap @HashMap.HashMap HashMap.size inner input
+      EqCodec expected inner -> checkOutput (\value ->
+        if expected == value then Just (coerce value) else Nothing) (matchLiteral inner input)
+      BimapCodec decode _ inner -> checkOutput (either (const Nothing) Just . decode) (matchLiteral inner input)
+      EitherCodec union (left :: Codec context leftInput leftOutput)
+          (right :: Codec context rightInput rightOutput) ->
+        let leftMatch = (Left :: leftOutput -> Either leftOutput rightOutput) <$> matchLiteral left input
+            rightMatch = Right <$> matchLiteral right input
+        in coerce <$> literalChoice union leftMatch rightMatch
+      DiscriminatedUnionCodec key _ alternatives ->
+        case parseMaybe (.: Key.fromText key) input >>= (\tag -> HashMap.lookup tag alternatives) of
+          Just (_, inner) -> matchLiteral inner input
+          Nothing -> NoMatch
+      RequiredKeyCodec key inner _ ->
+        maybe NoMatch (fmap coerce . matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
+      OptionalKeyCodec key inner _ ->
+        coerce <$> traverse (matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
+      OptionalKeyWithDefaultCodec key inner fallback _ ->
+        coerce <$> maybe (pure fallback) (matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
+      OptionalKeyWithOmittedDefaultCodec key inner fallback _ ->
+        coerce <$> maybe (pure fallback) (matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
+      ApCodec fields field -> matchLiteral fields input <*> matchLiteral field input
+      _ -> matchParser (parseJSONContextVia original) input
+  where
+    matchParser parser value = maybe NoMatch pure (parseMaybe parser value)
+    checkOutput f result = case result of
+      NoMatch -> NoMatch
+      Matches (Just value) -> maybe NoMatch pure (f value)
+      _ -> Unresolved
+
+literalChoice :: Union -> LiteralMatch a -> LiteralMatch a -> LiteralMatch a
+literalChoice PossiblyJointUnion left right = case left of
+  Matches _ -> left
+  NoMatch -> right
+  Unresolved -> case right of
+    Matches _ -> Matches Nothing
+    _ -> Unresolved
+literalChoice DisjointUnion left right = case (left, right) of
+  (Matches _, Matches _) -> NoMatch
+  (Unresolved, _) -> Unresolved
+  (_, Unresolved) -> Unresolved
+  (NoMatch, _) -> right
+  (_, NoMatch) -> left
+
+matchLiteralMap :: forall map key value output.
+  (Coercible (map key value) output, FromJSON1 (map key), Traversable (map key))
+  => (map key (LiteralMatch value) -> Int) -> JSONCodec value -> Value -> LiteralMatch output
+matchLiteralMap size inner input@(Object fields) =
+  case parseMaybe (liftParseJSON Nothing (pure . matchLiteral inner)
+    (const (fail "Expected object map keys"))) input of
+    Just entries | size entries == KeyMap.size fields -> coerce <$> sequenceA entries
+    -- A key collision can hide evidence from one of the source properties.
+    Just _ -> Unresolved
+    Nothing -> NoMatch
+matchLiteralMap _ _ _ = NoMatch
 
 hasReference :: Codec context input output -> Bool
 hasReference codec = case codec of
@@ -351,55 +445,8 @@ normalizeProperty checks = do
   normalized <- case nubOrd (filter (/= AnySchema) fields) of
     [] -> pure AnySchema
     [single] -> pure single
-    multiple -> do
-      literal <- listToMaybe [value | ValueSchema value <- multiple]
-      guard (all ((== Just True) . literalMatches literal) multiple)
-      pure (ValueSchema literal)
+    _ -> Nothing
   pure (foldr CommentSchema normalized (concat comments))
-
--- Check the finite literal against the codec schema. Treat references as
--- unknown here so a recursive definition cannot make this check diverge.
-literalMatches :: Value -> JSONSchema -> Maybe Bool
-literalMatches value schema = case schema of
-  IntegerSchema _ -> case value of
-    Number number -> pure (number == fromInteger (truncate number) && validateAccordingTo value schema)
-    _ -> pure False
-  ArraySchema item -> case value of
-    Array items -> and <$> traverse (`literalMatches` item) items
-    _ -> pure False
-  MapSchema item -> case value of
-    Object fields -> and <$> traverse (`literalMatches` item) fields
-    _ -> pure False
-  ObjectSchema fields -> case value of
-    Object values -> objectLiteralMatches values fields
-    _ -> pure False
-  AnyOfSchema options -> anyMatch (literalMatches value) options
-  OneOfSchema options -> exactlyOne <$> traverse (literalMatches value) options
-  CommentSchema _ inner -> literalMatches value inner
-  RefSchema _ -> Nothing
-  WithDefSchema _ _ -> Nothing
-  _ -> pure (validateAccordingTo value schema)
-
-objectLiteralMatches :: KeyMap.KeyMap Value -> ObjectSchema -> Maybe Bool
-objectLiteralMatches fields schema = case schema of
-  ObjectKeySchema key presence field _ -> case KeyMap.lookup (Key.fromText key) fields of
-    Just value -> literalMatches value field
-    Nothing -> pure (presence /= Required)
-  ObjectAnySchema -> pure True
-  ObjectAnyOfSchema options -> anyMatch (objectLiteralMatches fields) options
-  ObjectOneOfSchema options -> exactlyOne <$> traverse (objectLiteralMatches fields) options
-  ObjectAllOfSchema options -> and <$> traverse (objectLiteralMatches fields) options
-
-exactlyOne :: NonEmpty Bool -> Bool
-exactlyOne = (== 1) . length . filter id . NonEmpty.toList
-
-anyMatch :: (a -> Maybe Bool) -> NonEmpty a -> Maybe Bool
-anyMatch matches = foldr step (Just False)
-  where
-    step branch rest = case matches branch of
-      Just True -> Just True
-      Just False -> rest
-      Nothing -> if rest == Just True then Just True else Nothing
 
 insertDefinition :: Map.Map Text JSONSchema -> (Text, JSONSchema) -> Maybe (Map.Map Text JSONSchema)
 insertDefinition definitions (name, body) = case Map.lookup name definitions of

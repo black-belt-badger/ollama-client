@@ -26,7 +26,9 @@ with literal alternatives at its edges. Unbounded integer codecs remain
 available. One-sided integer bounds fail schema preparation before dispatch.
 Repeated property checks can use a literal that satisfies all their
 constraints, with each required key emitted once. Literal checks preserve
-nested disjoint choices and treat unresolved references conservatively.
+nested disjoint choices and use the original parsers for reference-free
+branches. A branch whose input shape cannot match fails without resolving
+its references. Other unresolved references retain their uncertainty.
 Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
 Disjoint codecs still require exactly one successful decode. The codec
 selects the branch before Client applies map key checks. Object maps with

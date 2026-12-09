@@ -351,6 +351,33 @@ spec = describe "structured output recipe" $ do
       it "keeps a nested choice with an unresolved reference conservative" $
         expectSchemaRejection runUnresolved
 
+  forM_ [("/api/chat", runChat @DateWithNamedAlternative, runChat @DateWithNamedItems,
+          runChat @AmbiguousDateWithNamedItems, runChat @ImpossibleDateWithNamedAlternative),
+         ("/api/generate", runGenerate @DateWithNamedAlternative, runGenerate @DateWithNamedItems,
+          runGenerate @AmbiguousDateWithNamedItems, runGenerate @ImpossibleDateWithNamedAlternative)] $
+    \(path, runNamed, runItems, runAmbiguous, runImpossible) ->
+      describe ("mixed literal proofs for " ++ show path) $ do
+        let payload = "{\"kind\":\"2026-12-09\"}"
+            checkDate schema = atKeys ["properties", "kind", "const"] schema
+              `shouldBe` Just (JSON.String "2026-12-09")
+        it "proves an exact date beside an unresolved named alternative" $
+          withReply path checkDate 200 (envelope path payload) runNamed
+            `shouldReturn` Right DateWithNamedAlternative
+
+        it "rules out an array branch and preserves a shared named definition" $ do
+          let checkSchema schema = do
+                checkDate schema
+                (_, definition) <- referencedDefinition schema ["properties", "flags", "items", "$ref"]
+                atKeys ["type"] definition `shouldBe` Just (JSON.String "boolean")
+          withReply path checkSchema 200 (envelope path "{\"kind\":\"2026-12-09\",\"flags\":[true]}") runItems
+            `shouldReturn` Right (DateWithNamedItems [True])
+
+        it "rejects a date that matches both disjoint branches before dispatch" $
+          expectSchemaRejection runAmbiguous
+
+        it "rejects a literal that only the unresolved branch might accept before dispatch" $
+          expectSchemaRejection runImpossible
+
   it "keeps nested disjoint value alternatives flat on the wire" $ do
     let path = "/api/chat"
         checkSchema schema = do
@@ -735,6 +762,47 @@ dateLiteral = literalTextCodec "2026-12-09"
 
 calendarBranches :: JSONCodec (Either Day TimeOfDay)
 calendarBranches = disjointEitherCodec (codec @Day) (codec @TimeOfDay)
+
+data DateWithNamedAlternative = DateWithNamedAlternative deriving (Eq, Show)
+
+instance HasCodec DateWithNamedAlternative where
+  codec = object "Date beside named flag" $
+    DateWithNamedAlternative <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
+      <* (requiredFieldWith' "kind" (eitherCodec calendarBranches namedFlag) .= const dateChoice)
+
+newtype DateWithNamedItems = DateWithNamedItems { dateFlags :: [Bool] }
+  deriving (Eq, Show)
+
+instance HasCodec DateWithNamedItems where
+  codec = object "Date beside named flag items" $
+    DateWithNamedItems <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
+      <* (requiredFieldWith' "kind" (disjointEitherCodec calendarBranches namedFlagItems) .= const dateChoice)
+      <*> (requiredFieldWith' "flags" namedFlagItems .= dateFlags)
+
+data AmbiguousDateWithNamedItems = AmbiguousDateWithNamedItems deriving (Eq, Show)
+
+instance HasCodec AmbiguousDateWithNamedItems where
+  codec = object "Ambiguous date beside named flag items" $
+    AmbiguousDateWithNamedItems <$ (requiredFieldWith' "kind" dateLiteral .= const "2026-12-09")
+      <* (requiredFieldWith' "kind" choices .= const (Right (Left "2026-12-09")))
+    where
+      choices = disjointEitherCodec calendarBranches (eitherCodec dateLiteral namedFlagItems)
+
+data ImpossibleDateWithNamedAlternative = ImpossibleDateWithNamedAlternative deriving (Eq, Show)
+
+instance HasCodec ImpossibleDateWithNamedAlternative where
+  codec = object "Nondate beside named flag" $
+    ImpossibleDateWithNamedAlternative <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+      <* (requiredFieldWith' "kind" (eitherCodec (codec @Day) namedFlag) .= const (Left (fromGregorian 2026 12 9)))
+
+namedFlag :: JSONCodec Bool
+namedFlag = named "Flag" (codec @Bool)
+
+namedFlagItems :: JSONCodec [Bool]
+namedFlagItems = listCodec namedFlag
+
+dateChoice :: Either (Either Day TimeOfDay) a
+dateChoice = Left (Left (fromGregorian 2026 12 9))
 
 newtype NestedWireUnion = NestedWireUnion (Either (Either Day TimeOfDay) Bool)
   deriving (Eq, Show)
