@@ -239,32 +239,37 @@ addLiteralKeyChecks keys result = case result of
   Unresolved other -> Unresolved (keys <> other)
   Matches other value -> Matches (keys <> other) value
 
-matchLiteral :: forall context input output. Codec context input output -> context -> LiteralMatch output
-matchLiteral original
-  | not (hasCodecFeature ReferenceFeature Set.empty original) = matchParser original
+matchLiteral :: Codec context input output -> context -> LiteralMatch output
+matchLiteral = matchLiteralAt Set.empty
+
+matchLiteralAt :: forall context input output. Set.Set Text -> Codec context input output
+  -> context -> LiteralMatch output
+matchLiteralAt active original
+  | not (hasReference original) = matchParser original
   | otherwise = \input -> case original of
-      ReferenceCodec name inner ->
-        Unresolved (All (not (hasCodecFeature MapFeature (Set.singleton name) inner)))
-      CommentCodec _ inner -> matchLiteral inner input
+      ReferenceCodec name inner
+        | Set.member name active -> Unresolved (All False)
+        | otherwise -> matchLiteralAt (Set.insert name active) inner input
+      CommentCodec _ inner -> sameValue inner input
       ArrayOfCodec _ inner -> case input of
         Array items -> coerce <$> traverse (matchLiteral inner) items
         _ -> NoMatch
       ObjectOfCodec _ inner -> case input of
-        Object fields -> matchLiteral inner fields
+        Object fields -> sameValue inner fields
         _ -> NoMatch
       MapCodec inner -> matchLiteralMap @Map.Map Map.size inner input
       HashMapCodec inner -> matchLiteralMap @HashMap.HashMap HashMap.size inner input
       EqCodec expected inner -> checkOutput (\value ->
-        if expected == value then Just (coerce value) else Nothing) (matchLiteral inner input)
-      BimapCodec decode _ inner -> checkOutput (either (const Nothing) Just . decode) (matchLiteral inner input)
+        if expected == value then Just (coerce value) else Nothing) (sameValue inner input)
+      BimapCodec decode _ inner -> checkOutput (either (const Nothing) Just . decode) (sameValue inner input)
       EitherCodec union (left :: Codec context leftInput leftOutput)
           (right :: Codec context rightInput rightOutput) ->
-        let leftMatch = (Left :: leftOutput -> Either leftOutput rightOutput) <$> matchLiteral left input
-            rightMatch = Right <$> matchLiteral right input
+        let leftMatch = (Left :: leftOutput -> Either leftOutput rightOutput) <$> sameValue left input
+            rightMatch = Right <$> sameValue right input
         in coerce <$> literalChoice union leftMatch rightMatch
       DiscriminatedUnionCodec key _ alternatives ->
         case parseMaybe (.: Key.fromText key) input >>= (\tag -> HashMap.lookup tag alternatives) of
-          Just (_, inner) -> matchLiteral inner input
+          Just (_, inner) -> sameValue inner input
           Nothing -> NoMatch
       RequiredKeyCodec key inner _ ->
         maybe NoMatch (fmap coerce . matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
@@ -274,9 +279,13 @@ matchLiteral original
         coerce <$> maybe (pure fallback) (matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
       OptionalKeyWithOmittedDefaultCodec key inner fallback _ ->
         coerce <$> maybe (pure fallback) (matchLiteral inner) (KeyMap.lookup (Key.fromText key) input)
-      ApCodec fields field -> matchLiteral fields input <*> matchLiteral field input
+      ApCodec fields field -> sameValue fields input <*> sameValue field input
       _ -> matchParser original input
   where
+    -- Array elements, map entries and object fields start a fresh check for
+    -- a smaller value. Wrappers and alternatives keep the current path.
+    sameValue :: Codec childContext childInput childOutput -> childContext -> LiteralMatch childOutput
+    sameValue = matchLiteralAt active
     matchParser codec value = case parseMaybe (runWriterT . decodeChecked codec) value of
       Nothing -> NoMatch
       Just (decoded, keys) -> Matches keys (Just decoded)
@@ -318,17 +327,13 @@ matchLiteralMap size inner input@(Object fields) =
           (\_ values -> coerce values) <$> traverse (matchLiteral inner) fields <*> sequenceA entries
 matchLiteralMap _ _ _ = NoMatch
 
-data CodecFeature = ReferenceFeature | MapFeature deriving (Eq)
-
-hasCodecFeature :: CodecFeature -> Set.Set Text -> Codec context input output -> Bool
-hasCodecFeature feature seen codec = case codec of
-  ReferenceCodec name inner ->
-    feature == ReferenceFeature ||
-      (Set.notMember name seen && hasCodecFeature feature (Set.insert name seen) inner)
+hasReference :: Codec context input output -> Bool
+hasReference codec = case codec of
+  ReferenceCodec _ _ -> True
   ArrayOfCodec _ inner -> go inner
   ObjectOfCodec _ inner -> go inner
-  MapCodec inner -> feature == MapFeature || go inner
-  HashMapCodec inner -> feature == MapFeature || go inner
+  MapCodec inner -> go inner
+  HashMapCodec inner -> go inner
   EqCodec _ inner -> go inner
   BimapCodec _ _ inner -> go inner
   CommentCodec _ inner -> go inner
@@ -342,7 +347,7 @@ hasCodecFeature feature seen codec = case codec of
   _ -> False
   where
     go :: Codec context' input' output' -> Bool
-    go = hasCodecFeature feature seen
+    go = hasReference
 
 definitionIds :: Set.Set Text -> Map.Map Text JSONSchema -> DefinitionIds
 definitionIds occupied definitions = Map.fromAscList (zip (Map.keys definitions) available)

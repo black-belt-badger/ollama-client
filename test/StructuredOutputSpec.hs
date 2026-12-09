@@ -5,7 +5,7 @@
 module StructuredOutputSpec (spec) where
 
 import Autodocodec
-  ( Bounds (..), Codec (EqCodec), HasCodec (..), JSONCodec, ObjectCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
+  ( Bounds (..), Codec (BimapCodec, EqCodec), HasCodec (..), JSONCodec, ObjectCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
   , eitherCodec, integerWithBoundsCodec
   , listCodec, literalTextCodec, mapCodec, mapToDecoder, mapToEncoder, named, object, optionalField', optionalFieldWith', parseJSONVia
   , requiredField', requiredFieldWith', toJSONViaCodec, (.=)
@@ -302,14 +302,17 @@ spec = describe "structured output recipe" $ do
   it "rejects a fractional literal checked as an integer before dispatch" $
     expectSchemaRejection (runChat @FractionalKind)
 
-  it "uses a definite literal match beside an unresolved named alternative" $ do
+  it "uses a definite literal match beside an incompatible named alternative" $ do
     let path = "/api/chat"
     withReply path (\schema -> atKeys ["properties", "kind", "const"] schema
       `shouldBe` Just (JSON.String "circle")) 200 (envelope path "{\"kind\":\"circle\"}")
       runChat `shouldReturn` Right LiteralUnion
 
-  it "keeps exactly-one matching conservative beside an unresolved alternative" $
-    expectSchemaRejection (runChat @LiteralDisjointUnion)
+  forM_ [("/api/chat", runChat @LiteralDisjointUnion), ("/api/generate", runGenerate @LiteralDisjointUnion)] $
+    \(path, run) -> it ("rules out a named branch in a disjoint union for " ++ show path) $
+      withReply path (\schema -> atKeys ["properties", "kind", "const"] schema
+        `shouldBe` Just (JSON.String "circle")) 200 (envelope path "{\"kind\":\"circle\"}")
+        run `shouldReturn` Right LiteralDisjointUnion
 
   it "preserves exclusivity when collecting definitions from an object union" $ do
     parseEither (parseJSONVia (codec @LiteralObjectUnion))
@@ -334,10 +337,10 @@ spec = describe "structured output recipe" $ do
         withReply path checkSchema 200 (envelope path payload) runObject
           `shouldReturn` Right NestedObjectUnion
 
-  forM_ [("/api/chat", runChat @NestedDateUnion, runChat @AmbiguousDateUnion, runChat @UnresolvedNestedUnion),
+  forM_ [("/api/chat", runChat @NestedDateUnion, runChat @AmbiguousDateUnion, runChat @CyclicLiteralUnion),
          ("/api/generate", runGenerate @NestedDateUnion, runGenerate @AmbiguousDateUnion,
-          runGenerate @UnresolvedNestedUnion)] $
-    \(path, runDate, runAmbiguous, runUnresolved) -> describe ("nested literal proofs for " ++ show path) $ do
+          runGenerate @CyclicLiteralUnion)] $
+    \(path, runDate, runAmbiguous, runCyclic) -> describe ("nested literal proofs for " ++ show path) $ do
       it "selects an inner date alternative using the codec's parser" $ do
         let payload = "{\"kind\":\"2026-12-09\"}"
             checkSchema schema = atKeys ["properties", "kind", "const"] schema
@@ -348,8 +351,8 @@ spec = describe "structured output recipe" $ do
       it "rejects a date that matches both the inner date codec and the outer literal" $
         expectSchemaRejection runAmbiguous
 
-      it "keeps a nested choice with an unresolved reference conservative" $
-        expectSchemaRejection runUnresolved
+      it "rejects a disjoint literal proof that revisits a reference on the same input" $
+        timeout 2000000 (expectSchemaRejection runCyclic) `shouldReturn` Just ()
 
   forM_ [("/api/chat", runChat @DateWithNamedAlternative, runChat @DateWithNamedItems,
           runChat @AmbiguousDateWithNamedItems, runChat @ImpossibleDateWithNamedAlternative),
@@ -360,7 +363,7 @@ spec = describe "structured output recipe" $ do
         let payload = "{\"kind\":\"2026-12-09\"}"
             checkDate schema = atKeys ["properties", "kind", "const"] schema
               `shouldBe` Just (JSON.String "2026-12-09")
-        it "proves an exact date beside an unresolved named alternative" $
+        it "proves an exact date beside a named Boolean alternative" $
           withReply path checkDate 200 (envelope path payload) runNamed
             `shouldReturn` Right DateWithNamedAlternative
 
@@ -376,7 +379,7 @@ spec = describe "structured output recipe" $ do
         it "rejects a date that matches both disjoint branches before dispatch" $
           expectSchemaRejection runAmbiguous
 
-        it "rejects a literal that only the unresolved branch might accept before dispatch" $
+        it "rejects a literal that neither branch accepts before dispatch" $
           expectSchemaRejection runImpossible
 
   it "keeps nested disjoint value alternatives flat on the wire" $ do
@@ -431,6 +434,23 @@ spec = describe "structured output recipe" $ do
 
         it "checks map keys even when the map value codec contains a reference" $
           expectSchemaRejection runMixed
+
+  forM_ [("/api/chat", runChat @NamedTextMapLiteral, runChat @NamedMapFallbackLiteral, runChat @RecursiveLiteral),
+         ("/api/generate", runGenerate @NamedTextMapLiteral, runGenerate @NamedMapFallbackLiteral,
+          runGenerate @RecursiveLiteral)] $ \(path, runMap, runFallback, runRecursive) ->
+    describe ("named literal branches for " ++ show path) $ do
+      let reply literal run =
+            let payload = decodeUtf8 (Lazy.toStrict (JSON.encode (JSON.object ["choice" JSON..= literal])))
+                checkSchema schema = atKeys ["properties", "choice", "const"] schema `shouldBe` Just literal
+            in withReply path checkSchema 200 (envelope path payload) run
+      it "keeps the canonical object in the preferred named Text map" $
+        reply (mapLiteral "sky") runMap `shouldReturn` Right (NamedTextMapLiteral (Map.singleton "sky" "cloud"))
+
+      it "selects the fallback for a string that cannot decode as the named map" $
+        reply (JSON.String "cloud") runFallback `shouldReturn` Right (NamedMapFallbackLiteral "cloud")
+
+      it "follows a recursive reference on a smaller input" $
+        reply (toJSONViaCodec literalTree) runRecursive `shouldReturn` Right (RecursiveLiteral literalTree)
 
   it "rejects a value-key map before dispatching Chat" $
     expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
@@ -869,16 +889,17 @@ instance HasCodec NestedWireUnion where
   codec = dimapCodec NestedWireUnion (\(NestedWireUnion result) -> result) $
     disjointEitherCodec calendarBranches codec
 
-data UnresolvedNestedUnion = UnresolvedNestedUnion deriving (Eq, Show)
+data CyclicLiteralUnion = CyclicLiteralUnion deriving (Eq, Show)
 
-instance HasCodec UnresolvedNestedUnion where
-  codec = object "Unresolved nested union" $
-    UnresolvedNestedUnion <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
-                           <* (requiredFieldWith' "kind" branches .= const (Right "circle"))
+instance HasCodec CyclicLiteralUnion where
+  codec = object "Cyclic literal union" $
+    CyclicLiteralUnion <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+                       <* (requiredFieldWith' "kind" branches .= const (Right "circle"))
     where
       branches = disjointEitherCodec
-        (disjointEitherCodec (named "Label" (codec @Text)) (codec @Text))
+        (disjointEitherCodec cyclic (codec @Text))
         (literalTextCodec "circle")
+      cyclic = named "Cycle" cyclic :: JSONCodec Text
 
 newtype FoldedKey = FoldedKey Text deriving (Eq, Ord, Show, JSON.FromJSON, JSON.ToJSON)
 
@@ -911,14 +932,44 @@ instance HasCodec MixedMapLiteral where
     (Left <$> canonicalMap) MixedMapLiteral
 
 intersectMapLiteral :: JSON.Key -> JSONCodec b -> b -> a -> JSONCodec a
-intersectMapLiteral key constraint sample result = object "Intersected map literal" $
-  result <$ (requiredFieldWith' "choice" literal .= const (mapLiteral key))
-         <* (requiredFieldWith' "choice" constraint .= const sample)
+intersectMapLiteral key constraint sample result =
+  object "Intersected map literal" (result <$ intersectLiteral (mapLiteral key) constraint (const sample))
+
+intersectLiteral :: JSON.Value -> JSONCodec b -> (a -> b) -> ObjectCodec a b
+intersectLiteral value constraint select =
+  (requiredFieldWith' "choice" literal .= const value)
+    *> (requiredFieldWith' "choice" constraint .= select)
   where
-    literal = EqCodec (mapLiteral key) codec :: JSONCodec JSON.Value
+    literal = EqCodec value codec :: JSONCodec JSON.Value
 
 mapLiteralBranches :: JSONCodec (Either (Map.Map FoldedKey Text) JSON.Value)
-mapLiteralBranches = eitherCodec codec codec
+mapLiteralBranches = eitherCodec (named "Folded keys" codec) codec
+
+namedMapBranches :: JSONCodec (Either (Map.Map Text Text) Text)
+namedMapBranches = eitherCodec (named "Text map" codec) codec
+
+newtype NamedTextMapLiteral = NamedTextMapLiteral (Map.Map Text Text) deriving (Eq, Show)
+
+instance HasCodec NamedTextMapLiteral where
+  codec = object "Named Text map literal" $
+    BimapCodec (either (Right . NamedTextMapLiteral) (const (Left "Expected the map branch"))) id $
+      intersectLiteral (mapLiteral "sky") namedMapBranches (\(NamedTextMapLiteral value) -> Left value)
+
+newtype NamedMapFallbackLiteral = NamedMapFallbackLiteral Text deriving (Eq, Show)
+
+instance HasCodec NamedMapFallbackLiteral where
+  codec = object "Named map fallback literal" $
+    BimapCodec (either (const (Left "Expected the fallback branch")) (Right . NamedMapFallbackLiteral)) id $
+      intersectLiteral (JSON.String "cloud") namedMapBranches (\(NamedMapFallbackLiteral value) -> Right value)
+
+newtype RecursiveLiteral = RecursiveLiteral Tree deriving (Eq, Show)
+
+instance HasCodec RecursiveLiteral where
+  codec = object "Recursive literal" $
+    RecursiveLiteral <$> intersectLiteral (toJSONViaCodec literalTree) codec (\(RecursiveLiteral value) -> value)
+
+literalTree :: Tree
+literalTree = Tree "oak" (Just (Tree "twig" Nothing))
 
 mapLiteral :: JSON.Key -> JSON.Value
 mapLiteral key = JSON.object [key JSON..= JSON.String "cloud"]
