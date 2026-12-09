@@ -18,7 +18,6 @@ main = do
   mapM_ unsetEnv ["GHC_PACKAGE_PATH", "STACK_YAML"]
   args <- getArgs
   case args of
-    ["--render-guides"] -> checkPackage ["render-guides", "."]
     ["--archive-fixtures"] -> do
       temporary <- getTemporaryDirectory
       bracket (mkdtemp (temporary </> "client-archive-fixtures.XXXXXX")) removePathForcibly verifyManifest
@@ -60,7 +59,6 @@ verifyRelease args = do
 
   -- Stack can regenerate the Cabal file before the drift check sees it.
   verifyManifest candidate
-  checkPackage ["check-guides", root]
   files <- map normalise . lines <$> readProcess "cabal" ["sdist", "--list-only"] ""
   let inventory = candidate </> "expected-files.txt"
       archiveDocs = candidate </> "archive-docs.txt"
@@ -115,7 +113,6 @@ releaseFiles =
   , ".agents/HARNESS.md", ".agents/past.md", ".agents/present.md"
   , "docs/README.md", "docs/agents.md", "docs/user/README.md"
   , "docs/user/public-client-guide.md", "docs/user/cookbook.md"
-  , "docs/user/README.html", "docs/user/public-client-guide.html", "docs/user/cookbook.html"
   , "docs/developer/architecture/README.md"
   , "docs/developer/architecture/client-components.puml", "docs/developer/architecture/client-components.svg"
   , "docs/developer/architecture/chat-stream.puml", "docs/developer/architecture/chat-stream.svg"

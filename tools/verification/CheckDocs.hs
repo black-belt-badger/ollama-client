@@ -1,19 +1,16 @@
-module CheckDocs (checkDocs, checkGuides, checkHaddock, checkLinks, docFixtures, renderGuides) where
+module CheckDocs (checkDocs, checkHaddock, checkLinks, docFixtures) where
 
 import qualified CMarkGFM as Markdown
 import Control.Exception (bracket, tryJust)
 import Control.Monad (foldM, forM_, unless, when)
-import qualified Data.ByteString as Bytes
 import Data.Char (GeneralCategory (..), generalCategory, isLetter, isMark, toLower)
 import Data.List (isInfixOf, mapAccumL)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
-import qualified Data.Text.Encoding as Encoding
 import DocLinks (decodePercent, isExternalLink, readUtf8)
-import GuideHttp (withGuideSite)
 import System.Directory (copyFile, createDirectoryIfMissing, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.Exit (ExitCode (..), die)
-import System.FilePath ((</>), isAbsolute, replaceExtension, splitDirectories, takeDirectory, takeExtension, takeFileName)
+import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeExtension)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (createSymbolicLink, getSymbolicLinkStatus, isDirectory, isRegularFile)
 import System.Posix.Temp (mkdtemp)
@@ -81,9 +78,6 @@ structuredExample = "examples/StructuredOutput.hs"
 guidePages :: [FilePath]
 guidePages = [manual, guide, cookbook]
 
-guideHtml :: [FilePath]
-guideHtml = map (flip replaceExtension "html") guidePages
-
 exampleFiles :: [FilePath]
 exampleFiles = [examples, liveExample, structuredExample]
 
@@ -98,47 +92,6 @@ readerLinks =
   , (cookbook, ["public-client-guide.md#run-chat-offline", "#handle-typed-failures",
                 "../../" ++ examples, "../../" ++ structuredExample])
   ]
-
--- Only the three sibling user guides change destinations in the HTML edition.
-renderedLink :: String -> String
-renderedLink href =
-  let (path, suffix) = break (`elem` "?#") href
-  in if path `elem` map takeFileName guidePages then replaceExtension path "html" ++ suffix else href
-
-headingTag :: String -> Bool
-headingTag name = name `elem` ["h1", "h2", "h3", "h4", "h5", "h6"]
-
-renderGuides :: FilePath -> IO ()
-renderGuides = visitGuides Bytes.writeFile
-
-checkGuides :: FilePath -> IO ()
-checkGuides = visitGuides $ \file expected -> do
-  actual <- Bytes.readFile file
-  require (actual == expected) ("Stale rendered guide: " ++ file ++ ". Run ./tools/verify-release --render-guides")
-
-visitGuides :: (FilePath -> Bytes.ByteString -> IO ()) -> FilePath -> IO ()
-visitGuides output root = forM_ guidePages $ \page -> do
-  markdown <- readUtf8 (root </> page)
-  let body = Text.unpack (Markdown.commonmarkToHtml [Markdown.optFootnotes] markdownExtensions (Text.pack markdown))
-      (unused, tags) = mapAccumL addNavigation (map Text.unpack (headingAnchors markdown)) (parseTags body)
-      title = renderTags [TagText (takeWhile (/= '\n') (drop 2 markdown))]
-      html = unlines
-        [ "<!doctype html>", "<!-- Generated from " ++ page ++ " by ./tools/verify-release --render-guides. -->"
-        , "<html lang=\"en\"><head><meta charset=\"utf-8\">"
-        , "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        , "<title>" ++ title ++ "</title>"
-        , "<style>body{font:1rem/1.6 system-ui,sans-serif;max-width:76ch;margin:2rem auto;padding:0 1rem}"
-        , "pre{overflow:auto;padding:1rem;border:1px solid}th,td{padding:.25rem .5rem;text-align:left}</style>"
-        , "</head><body><main>", renderTags tags, "</main></body></html>"
-        ]
-  require (null unused) ("Failed to render headings in " ++ page)
-  output (root </> replaceExtension page "html") (Encoding.encodeUtf8 (Text.pack html))
-  where
-    addNavigation (anchor : rest) (TagOpen name attrs) | headingTag name =
-      (rest, TagOpen name (("id", anchor) : attrs))
-    addNavigation ids (TagOpen "a" attrs) =
-      (ids, TagOpen "a" [(key, if key == "href" then renderedLink val else val) | (key, val) <- attrs])
-    addNavigation ids tag = (ids, tag)
 
 checkDocs :: FilePath -> [FilePath] -> IO ()
 checkDocs root docs = do
@@ -208,55 +161,31 @@ checkLocalLink root name link rawPath fragmentRaw = do
 
 checkHaddock :: FilePath -> IO ()
 checkHaddock root = do
-  let index = "index.html"
-  withGuideSite root ([index, haddockPage] ++ guideHtml ++ exampleFiles) $ \fetch -> do
-    let follow page href = do
-          (target, fragment, body) <- fetch page href
-          unless (null fragment) $ do
-            anchor <- decodePercent fragment
-            let headings = [ident | TagOpen name attrs <- parseTags body, headingTag name, Just ident <- [lookup "id" attrs]]
-            require (anchor `elem` headings) ("Missing rendered heading in " ++ target ++ ": #" ++ anchor)
-          pure body
-        expectLink page hrefs link =
-          require (link `elem` hrefs) ("Missing rendered reader link in " ++ page ++ ": " ++ link)
-    indexLinks <- htmlTargets <$> follow index index
-    expectLink index indexLinks haddockPage
-    hrefs <- htmlTargets <$> follow index haddockPage
-    forM_ haddockLinks $ \link -> do
-      expectLink haddockPage hrefs link
-      _ <- follow haddockPage link
-      pure ()
-    forM_ haddockSymbols $ \symbol -> do
-      let names = [prefix ++ namespace ++ symbol
-                  | prefix <- ["", haddockPage], namespace <- ["#v:", "#t:"]]
-      require (any (`elem` hrefs) names) ("Missing Client Haddock symbol link: " ++ symbol)
-    forM_ readerLinks $ \(markdownPage, requiredLinks) -> do
-      let page = replaceExtension markdownPage "html"
-      links <- htmlTargets <$> follow page (takeFileName page)
-      forM_ (map renderedLink requiredLinks) (expectLink page links)
-      forM_ links $ \link -> do
-        external <- isExternalLink link
-        unless external $ do
-          _ <- follow page link
-          pure ()
-  checkGuides root
-  putStrLn ("Verified rendered Haddock reader links, headings and shipped examples over HTTP in " ++ root)
+  indexLinks <- htmlTargets <$> readUtf8 (root </> "index.html")
+  require (haddockPage `elem` indexLinks) "Missing Client module link in Haddock index"
+  hrefs <- htmlTargets <$> readUtf8 (root </> haddockPage)
+  forM_ haddockLinks $ \link ->
+    require (link `elem` hrefs) ("Missing rendered reader link: " ++ link)
+  forM_ (guideTargets ++ [examples, liveExample]) $ \link ->
+    checkTargets root "index.html" [link]
+  forM_ haddockSymbols $ \symbol -> do
+    let names = [prefix ++ namespace ++ symbol
+                | prefix <- ["", haddockPage], namespace <- ["#v:", "#t:"]]
+    require (any (`elem` hrefs) names) ("Missing Client Haddock symbol link: " ++ symbol)
 
 haddockPage :: FilePath
 haddockPage = "Ollama-Native-Client.html"
 
-haddockLinks :: [String]
-haddockLinks =
-  [ renderedLinkPage manual
-  , renderedLinkPage guide ++ "#run-chat-offline"
-  , renderedLinkPage guide ++ "#configure-a-live-server"
-  , renderedLinkPage cookbook ++ "#stream-an-answer"
-  , renderedLinkPage cookbook ++ "#handle-typed-failures"
-  , renderedLinkPage cookbook ++ "#decode-structured-output"
-  , examples
-  , liveExample
+guideTargets :: [String]
+guideTargets =
+  [ manual, guide ++ "#run-chat-offline", guide ++ "#configure-a-live-server"
+  , cookbook ++ "#stream-an-answer", cookbook ++ "#handle-typed-failures"
+  , cookbook ++ "#decode-structured-output"
   ]
-  where renderedLinkPage page = replaceExtension page "html"
+
+haddockLinks :: [String]
+haddockLinks = map (pinned ++) guideTargets ++ [examples, liveExample]
+  where pinned = "https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/"
 
 haddockSymbols :: [String]
 haddockSymbols =
@@ -310,8 +239,6 @@ renderedFixtures checker root = do
         (code, out, err) <- run
         require (code /= ExitSuccess && diagnostic `isInfixOf` (out ++ err))
           ("Expected rendered fixture to fail with " ++ diagnostic ++ ": " ++ out ++ err)
-      walkthrough = root </> replaceExtension guide "html"
-  renderGuides root
   writeFile (root </> "index.html") (anchors [haddockPage])
   writeModule haddockLinks
   (code, out, err) <- run
@@ -319,14 +246,8 @@ renderedFixtures checker root = do
   writeModule [manual, guide, cookbook, examples, liveExample]
   reject "Missing rendered reader link"
   writeModule haddockLinks
-  html <- readUtf8 walkthrough
-  let withoutHeading (TagOpen name attrs) = TagOpen name (filter ((/= "run-chat-offline") . snd) attrs)
-      withoutHeading tag = tag
-  writeFile walkthrough (renderTags (map withoutHeading (parseTags html)))
-  reject "Missing rendered heading"
-  renderGuides root
-  appendFile walkthrough "<!-- stale -->\n"
-  reject "Stale rendered guide"
-  renderGuides root
+  writeFile (root </> guide) "# Missing headings\n"
+  reject "Broken documentation heading link"
+  copyFile guide (root </> guide)
   removeFile (root </> examples)
-  reject "Broken rendered reader link"
+  reject "Broken documentation link"

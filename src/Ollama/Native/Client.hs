@@ -1,21 +1,21 @@
 -- | Scoped HTTP execution for the public pure Ollama API. Prepare an operation
 -- with @Ollama.Native.Operations@, then choose the corresponding executor.
 --
--- Start from the <docs/user/README.html user manual> or follow the
--- <docs/user/public-client-guide.html#run-chat-offline offline Chat walkthrough>. The recipe
+-- Start from the <https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/docs/user/README.md user manual> or follow the
+-- <https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/docs/user/public-client-guide.md#run-chat-offline offline Chat walkthrough>. The recipe
 -- prepares a request with @prepareChat@ and executes it with 'runSingle'.
 -- To execute the same request against Ollama,
--- <docs/user/public-client-guide.html#configure-a-live-server configure a live server>
+-- <https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/docs/user/public-client-guide.md#configure-a-live-server configure a live server>
 -- with 'setServer' and open a 'withClient' scope. See the shipped
 -- <examples/local-chat/Main.hs local executable> and
 -- <examples/OllamaExamples.hs shared recipes>.
 --
--- Learn to <docs/user/cookbook.html#stream-an-answer stream an answer> with
+-- Learn to <https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/docs/user/cookbook.md#stream-an-answer stream an answer> with
 -- 'runStream' or 'runStreamWithTerminal' and
--- <docs/user/cookbook.html#handle-typed-failures handle typed failures>. Use
+-- <https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/docs/user/cookbook.md#handle-typed-failures handle typed failures>. Use
 -- t'ClientError' to tell an unsent operation from an uncertain or confirmed
 -- outcome.
--- For <docs/user/cookbook.html#decode-structured-output structured output>,
+-- For <https://github.com/black-belt-badger/ollama-client/blob/dc434349168f386a0b854edda6422d15ce15bcc5/docs/user/cookbook.md#decode-structured-output structured output>,
 -- use 'runStructuredChat' or 'runStructuredGenerate' with a result codec.
 -- Match t'StructuredOutputError' to distinguish execution and content failures.
 module Ollama.Native.Client
