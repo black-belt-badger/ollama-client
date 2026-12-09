@@ -59,10 +59,14 @@ reject noncanonical spellings and collisions under custom key equality. Maps
 whose keys are JSON values, such as `Map (Int, Int) Text`,
 use arrays of key/value pairs in Aeson. For such maps, supply an explicit
 array schema with the [explicit schema recipe](#supply-an-explicit-schema).
-Constrained object keys also require an explicit schema. For example, an
-integer-keyed map can use a `propertyNames` rule for canonical integer
-spellings. Use a decoder that checks those spellings before building the map
-if you need to reject aliases such as `"1"` and `"01"` locally.
+Constrained object keys also require an explicit schema. Ollama's pinned
+b12734 grammar converter ignores `propertyNames`, so a rule for canonical
+integer spellings still allows keys such as `"one"` and `"01"` in generated
+JSON. For an integer-keyed map, validate the original JSON member names
+before constructing the map. Reject duplicate names, noncanonical
+spellings such as `"01"` for `"1"`, and values outside the target key type's
+range. Decoding directly to `Map Int` can merge distinct names before these
+checks run.
 
 Client uses `anyOf` for derived unions because the schema branches can
 overlap even when the parsers accept different values. For example, a date
