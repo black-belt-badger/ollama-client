@@ -22,7 +22,14 @@ The Client uses the configured origin and its credential policy.
 `localConfig` defaults to `http://127.0.0.1:11434`. For `OllamaCloud` Chat,
 the API specifies `DirectCloudBearer`. The Client uses `https://ollama.com`
 and requires a credential configured with `setCloudBearer`.
-See the pinned [API request metadata and identity contract](https://github.com/black-belt-badger/ollama-api/blob/c1cb4a9c6287ba3976c48261fe85cd6bf2853857/docs/user/public-api-guide.md#read-request-metadata).
+See the pinned [API request metadata and identity contract](https://github.com/black-belt-badger/ollama-api/blob/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6/docs/user/public-api-guide.md#read-request-metadata).
+
+`ConfiguredServer` controls the Client's HTTP destination. The server
+can proxy an explicit Cloud reference and forward inference for a
+remote-backed model. `DenyServerAccount` rejects prepared requests
+classified as `SignedInServerAccount`. Downstream forwarding belongs to
+the server and lies outside that policy and the Client's one-request
+guarantee. [Pinned Generate handler](https://github.com/ollama/ollama/blob/8ae8acb81afba9c3c67adf08190964eb7d1207ef/server/routes.go#L308-L490) · [Pinned Chat handler](https://github.com/ollama/ollama/blob/8ae8acb81afba9c3c67adf08190964eb7d1207ef/server/routes.go#L3045-L3220)
 
 ## Streaming Chat
 
@@ -35,7 +42,7 @@ contract. The Client sends the body from `streamRequest`, passes the actual
 status to `streamResponse`, and checks the response encoding before reading
 the body. `Ollama.Native.Client.Stream` uses `Ollama.Native.Framing` to split
 bounded NDJSON records and applies the selected decoder to each nonblank
-record. See the pinned [API streaming Chat contract](https://github.com/black-belt-badger/ollama-api/blob/c1cb4a9c6287ba3976c48261fe85cd6bf2853857/docs/user/public-api-guide.md#display-the-same-answer-a-piece-at-a-time).
+record. See the pinned [API streaming Chat contract](https://github.com/black-belt-badger/ollama-api/blob/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6/docs/user/public-api-guide.md#display-the-same-answer-a-piece-at-a-time).
 
 - **Completion.** A terminal record supplies `ChatFinal`, which can carry a
   final delta. `runStreamWithTerminal` invokes the terminal handler once and
@@ -100,7 +107,7 @@ connection routing and cleanup behavior at the existing private seams.
 The [user manual](../../user/README.md) leads readers through examples that
 import the public façade. Executable entry points belong to example or
 verification tooling. This package ships a library, and the verifier
-builds the example driver against each installed archive. It also checks
+builds the example driver against the installed Cabal archive. It also checks
 that a downstream module cannot import the hidden implementation.
 
 ## Resource ownership
@@ -111,9 +118,9 @@ The monotonic overall deadline starts at admission. An earlier transport deadlin
 
 Body semantics come from the selected prepared rule. Unexpected statuses return immediately and leave the body unread. Body-bearing responses use identity encoding, checked before parsing. HEAD and 204 inherit the HTTP transport's empty-body behavior. Framing bounds include CR and exclude the LF delimiter. The reader processes one record before deciding whether to inspect any buffered remainder.
 
-The invocation owns physical connection close during failed setup and after HTTP, including when the HTTP manager retires the connection while opening an empty response or reading the last body chunk. Both transports use the socket close that reports system errors. TLS uses the system trust store and validates the certificate against the requested hostname. The best-effort TLS shutdown notification has a one-second limit independent of the invocation deadline. Physical close still runs if that notification is interrupted. Cleanup preserves the strongest observed outcome and attaches a redacted release classification to an earlier failure. Caller cancellation during close propagates as an exception.
+The invocation owns physical connection close during failed setup and after HTTP, including when the HTTP manager retires the connection while opening an empty response or reading the last body chunk. Both transports use the socket close that reports system errors. TLS uses the system trust store and validates the certificate against the requested hostname. The best-effort TLS shutdown notification has a one-second limit independent of the invocation deadline. Physical close still runs if that notification is interrupted. After response acquisition, logical response close runs first and physical close is attempted even if it fails. Both stages report `ResponseRelease`. Cleanup records the first release failure, preserves the strongest observed outcome and attaches the redacted classification to an earlier primary failure. Caller cancellation during close propagates as an exception.
 
-An upload's source and configured quotas are checked before dispatch. A snapshot copies bounded chunks from one opened regular file, hashing and reserving space as it writes. On POSIX a 0600 temporary file is unlinked before copying. The private handle is rewound and used for the entire transfer. If a process terminates between exclusive creation and unlink, an empty owner-only file may remain in the system temporary directory. If staging release fails, its reserved bytes stay charged to the client.
+An upload's source and configured quotas are checked before dispatch. A snapshot copies bounded chunks from one opened regular file, hashing and reserving space as it writes. On POSIX it creates an owner-only file inside a private staging directory and unlinks it before copying. If unlink fails, cleanup retries only for the original inode while the handle remains open, then tries to remove the empty directory. The private handle is rewound and used for the entire transfer. Process termination before unlink can leave an empty owner-only file. Reserved bytes stay charged if closing the snapshot fails.
 
 ## Design and delivery record
 

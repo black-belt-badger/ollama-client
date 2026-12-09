@@ -6,7 +6,7 @@ import Data.Char (isSpace)
 import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.Set as Set
 import System.Directory
-import System.Environment (getArgs, getEnv, lookupEnv, setEnv, unsetEnv)
+import System.Environment (getArgs, getEnv, getEnvironment, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>), normalise, takeDirectory, takeExtension)
 import System.Posix.Temp (mkdtemp)
@@ -16,11 +16,14 @@ main :: IO ()
 main = do
   setEnv "GHC_ENVIRONMENT" "-"
   mapM_ unsetEnv ["GHC_PACKAGE_PATH", "STACK_YAML"]
+  mapM_ unsetEnv . filter ("HSPEC_" `isPrefixOf`) . map fst =<< getEnvironment
   args <- getArgs
   case args of
     ["--archive-fixtures"] -> do
       temporary <- getTemporaryDirectory
-      bracket (mkdtemp (temporary </> "client-archive-fixtures.XXXXXX")) removePathForcibly verifyManifest
+      bracket (mkdtemp (temporary </> "client-archive-fixtures.XXXXXX")) removePathForcibly $ \scratch -> do
+        verifyManifest scratch
+        checkCabalProjectIsolation scratch
       checkPackage ["archive-fixtures"]
     _ -> verifyRelease args
 
@@ -59,7 +62,7 @@ verifyRelease args = do
 
   -- Stack can regenerate the Cabal file before the drift check sees it.
   verifyManifest candidate
-  files <- map normalise . lines <$> readProcess "cabal" ["sdist", "--list-only"] ""
+  files <- cabalInventory
   let inventory = candidate </> "expected-files.txt"
       archiveDocs = candidate </> "archive-docs.txt"
       checkoutDocs = candidate </> "checkout-docs.txt"
@@ -71,8 +74,9 @@ verifyRelease args = do
   checkPackage ["doc-fixtures"]
   checkPackage ["docs", root, checkoutDocs]
   checkPackage ["archive-fixtures"]
+  checkCabalProjectIsolation candidate
   callProcess "cabal" ["check"]
-  stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "--ghc-options=" ++ unwords warnings, "--ta", "--seed=9124"]
+  stack ["test", "--run-tests", "--rerun-tests", "--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "--ghc-options=" ++ unwords warnings, "--ta", unwords hspecOptions]
   docRoot <- askStack ["--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "path", "--local-doc-root"]
   checkPackage ["haddock", docRoot </> "ollama-client-0.1.0.0"]
   readProcess "stack" (stackArgs ++ ["ls", "dependencies", "json"]) ""
@@ -91,7 +95,7 @@ verifyRelease args = do
   mapM_ (createDirectoryIfMissing True) [stackDir, cabalDir]
   stack ["sdist", "--tar-dir", stackDir]
   case candidateInput of
-    Nothing -> callProcess "cabal" ["sdist", "--output-directory=" ++ cabalDir]
+    Nothing -> cabalArchive cabalDir
     Just archive -> copyFile archive (cabalDir </> "ollama-client-0.1.0.0.tar.gz")
   snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
   let required = releaseFiles ++ ["ollama-client.cabal", "packaging/consumer/Main.hs", "test/Fixture.hs",
@@ -111,6 +115,34 @@ verifyRelease args = do
 
 supported :: [String]
 supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
+
+hspecOptions :: [String]
+hspecOptions = ["--ignore-dot-hspec", "--fail-on=empty", "--seed=9124"]
+
+cabalInventory :: IO [FilePath]
+cabalInventory = map normalise . lines <$> readProcess "cabal" ["sdist", "--ignore-project", "--list-only"] ""
+
+cabalArchive :: FilePath -> IO ()
+cabalArchive destination = callProcess "cabal" ["sdist", "--ignore-project", "--output-directory=" ++ destination]
+
+checkCabalProjectIsolation :: FilePath -> IO ()
+checkCabalProjectIsolation scratch = do
+  let parent = scratch </> "cabal-project-fixture"
+      source = parent </> "nested"
+      archives = parent </> "archives"
+  createDirectoryIfMissing True source
+  writeFile (parent </> "cabal.project") "packages: ./missing-package\n"
+  writeFile (source </> "nested.cabal") (unlines
+    [ "cabal-version: 2.4", "name: nested", "version: 0.1.0.0", "build-type: Simple"
+    , "library", "  exposed-modules: Nested", "  default-language: Haskell2010"
+    ])
+  writeFile (source </> "Nested.hs") "module Nested where\n"
+  withCurrentDirectory source $ do
+    inventory <- cabalInventory
+    unless (sort inventory == ["Nested.hs", "nested.cabal"]) (fail ("Unexpected nested Cabal inventory: " ++ show inventory))
+    cabalArchive archives
+    produced <- doesFileExist (archives </> "nested-0.1.0.0.tar.gz")
+    unless produced (fail "Expected nested source archive despite the unrelated parent project")
 
 releaseFiles :: [FilePath]
 releaseFiles =
@@ -202,23 +234,19 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings = do
     manifest <- readFile "ollama-client.cabal"
     unless (all (not . ("executable " `isPrefixOf`)) (lines manifest)) (fail "archive defines an executable")
     writeFile "Setup.hs" "import Distribution.Simple (defaultMain)\nmain :: IO ()\nmain = defaultMain\n"
-    let setup buildDir command options = callProcess "runghc"
-          (["-package-env=-", "Setup.hs", command, "--builddir=" ++ buildDir] ++ options)
-        testSetup = setup "dist-test"
-        installSetup = setup "dist-install"
+    let setup command options = callProcess "runghc"
+          (["-package-env=-", "Setup.hs", command, "--builddir=dist-archive"] ++ options)
         configure = ["--ghc-options=" ++ unwords warnings,
                      "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
                      "--dependency=ollama-api=" ++ apiUnit,
                      "--package-db=clear", "--package-db=global"]
           ++ map ("--package-db=" ++) databases
-    testSetup "configure" ("--enable-tests" : configure)
-    testSetup "build" []
-    testSetup "test" ["--show-details=always", "--test-option=--seed=9124"]
-    installSetup "configure" (["--disable-tests", "--htmldir=" ++ html] ++ configure)
-    installSetup "build" []
-    installSetup "haddock" []
-    installSetup "copy" []
-    installSetup "register" ["--gen-pkg-config=" ++ conf]
+    setup "configure" (["--enable-tests", "--htmldir=" ++ html] ++ configure)
+    setup "build" []
+    setup "test" ("--show-details=always" : map ("--test-option=" ++) hspecOptions)
+    setup "haddock" []
+    setup "copy" []
+    setup "register" ["--gen-pkg-config=" ++ conf]
   checkPackage ["haddock", html]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
   clientUnit <- packageUnit databases package

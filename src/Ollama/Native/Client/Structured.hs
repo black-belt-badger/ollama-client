@@ -7,9 +7,15 @@ module Ollama.Native.Client.Structured
   , runStructuredGenerate
   ) where
 
-import Autodocodec (Autodocodec (..), HasCodec (codec))
-import Data.Aeson (eitherDecodeStrict', encode)
+import Autodocodec (HasCodec (codec), parseJSONVia)
+import Data.Aeson (Key, Value, encode)
+import Data.Aeson.Decoding (toEitherValue)
+import Data.Aeson.Decoding.ByteString (bsToTokens)
+import Data.Aeson.Decoding.Tokens (TkArray (..), TkRecord (..), Tokens (..))
+import Data.Aeson.Types (parseMaybe)
+import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
+import qualified Data.Set as Set
 import Data.Text (Text)
 import Data.Text.Encoding (encodeUtf8)
 import Ollama.Native.Client.Runtime (Client, ClientError, runSingle)
@@ -27,7 +33,9 @@ data StructuredOutputError
 
 -- | Run single Chat with the schema derived from the result's @HasCodec@
 -- instance, replacing any format in the input. Decode the final message's
--- content with the same codec.
+-- content with the same codec. Generated JSON must have unique object keys.
+-- Schema derivation precedes Client admission, and generated content is
+-- decoded after the Client releases its slot.
 runStructuredChat :: HasCodec a => Client -> Destination -> ChatInput
   -> IO (Either StructuredOutputError a)
 runStructuredChat client destination input =
@@ -39,7 +47,9 @@ runStructuredChat client destination input =
 
 -- | Run single Generate with the schema derived from the result's @HasCodec@
 -- instance, replacing any format in the input. Decode the final output's
--- content with the same codec.
+-- content with the same codec. Generated JSON must have unique object keys.
+-- Schema derivation precedes Client admission, and generated content is
+-- decoded after the Client releases its slot.
 runStructuredGenerate :: HasCodec a => Client -> Destination -> GenerateInput
   -> IO (Either StructuredOutputError a)
 runStructuredGenerate client destination input =
@@ -58,10 +68,43 @@ runStructured client content prepare =
       result <- runSingle client (prepare (SchemaFormat schema))
       pure $ case result of
         Left problem -> Left (StructuredRequestFailed problem)
-        Right reply -> case eitherDecodeStrict' (encodeUtf8 (content reply)) of
-          Left _ -> Left StructuredContentDecodeFailed
-          Right (Autodocodec value) -> Right value
+        Right reply -> case uniqueJSON (content reply) >>= parseMaybe (parseJSONVia (codec @a)) of
+          Nothing -> Left StructuredContentDecodeFailed
+          Just value -> Right value
   where
     checkedSchema = do
       schema <- deriveSchema (codec @a)
       either (const Nothing) Just (validateObject (Lazy.toStrict (encode schema)))
+
+-- Aeson's Value conversion keeps one of the duplicates. Check the decoded
+-- token keys first, including objects nested inside arrays or ignored fields.
+uniqueJSON :: Text -> Maybe Value
+uniqueJSON input = do
+  let tokens = bsToTokens (encodeUtf8 input)
+  rest <- uniqueKeys tokens
+  if Char8.all (`elem` (" \t\r\n" :: String)) rest
+    then either (const Nothing) (Just . fst) (toEitherValue tokens)
+    else Nothing
+
+uniqueKeys :: Tokens k e -> Maybe k
+uniqueKeys tokens = case tokens of
+  TkLit _ rest -> Just rest
+  TkText _ rest -> Just rest
+  TkNumber _ rest -> Just rest
+  TkRecordOpen fields -> uniqueRecord Set.empty fields
+  TkArrayOpen items -> uniqueArray items
+  TkErr _ -> Nothing
+
+uniqueRecord :: Set.Set Key -> TkRecord k e -> Maybe k
+uniqueRecord seen fields = case fields of
+  TkPair key value
+    | Set.member key seen -> Nothing
+    | otherwise -> uniqueKeys value >>= uniqueRecord (Set.insert key seen)
+  TkRecordEnd rest -> Just rest
+  TkRecordErr _ -> Nothing
+
+uniqueArray :: TkArray k e -> Maybe k
+uniqueArray items = case items of
+  TkItem value -> uniqueKeys value >>= uniqueArray
+  TkArrayEnd rest -> Just rest
+  TkArrayErr _ -> Nothing

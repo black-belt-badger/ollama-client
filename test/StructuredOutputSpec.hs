@@ -5,8 +5,8 @@ module StructuredOutputSpec (spec) where
 
 import Autodocodec
   ( Bounds (..), Codec (EqCodec), HasCodec (..), JSONCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
-  , integerWithBoundsCodec
-  , listCodec, literalTextCodec, mapToDecoder, mapToEncoder, named, object, optionalField'
+  , eitherCodec, integerWithBoundsCodec
+  , listCodec, literalTextCodec, mapToDecoder, mapToEncoder, named, object, optionalField', parseJSONVia
   , requiredField', requiredFieldWith', toJSONViaCodec, (.=)
   )
 import Autodocodec.Schema (validateAccordingTo)
@@ -15,7 +15,7 @@ import Control.Monad (foldM, forM_, guard, unless)
 import qualified Data.Aeson as JSON
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Pair)
+import Data.Aeson.Types (Pair, parseEither)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy as Lazy
 import qualified Data.ByteString.Lazy.Char8 as Lazy8
@@ -45,6 +45,14 @@ import Test.Hspec
 
 spec :: Spec
 spec = describe "structured output recipe" $ do
+  it "has both downstream grammar probes configured" $ do
+    converter <- lookupEnv "OLLAMA_SCHEMA_TO_GRAMMAR"
+    recognizer <- lookupEnv "OLLAMA_GBNF_ACCEPTS"
+    case (converter, recognizer) of
+      (Nothing, Nothing) -> pendingWith "Set both OLLAMA_SCHEMA_TO_GRAMMAR and OLLAMA_GBNF_ACCEPTS to run the downstream grammar checks"
+      (Just _, Just _) -> pure ()
+      _ -> expectationFailure "Set both downstream grammar probe variables together"
+
   it "uses the same renamed and optional keys for Aeson" $ do
     JSON.toJSON (Observation "cloud" Nothing) `shouldBe`
       JSON.object ["subject" JSON..= JSON.String "cloud"]
@@ -78,6 +86,64 @@ spec = describe "structured output recipe" $ do
       it "reports valid generated JSON that does not match the result type" $
         respond 200 (envelope path "{\"subject\":\"cloud\",\"note\":null}")
           `shouldReturn` Left Client.StructuredContentDecodeFailed
+
+  forM_ [("/api/chat", runChat, runChat, runChat), ("/api/generate", runGenerate, runGenerate, runGenerate)] $
+    \(path, runCount, runScalar, runArray) -> describe ("generated JSON from " ++ show path) $ do
+      it "rejects duplicate decoded field names without echoing the generated content" $ do
+        let payload = "{\"count\":1,\"cou\\u006et\":2,\"private\":\"secret\"}"
+        withReply path (const (pure ())) 200 (envelope path payload) runCount
+          `shouldReturn` (Left Client.StructuredContentDecodeFailed :: Either Client.StructuredOutputError SignedCount)
+      it "rejects duplicates inside an ignored member nested in an array" $ do
+        let payload = "{\"count\":1,\"ignored\":[{\"extra\":1,\"extra\":2}]}"
+        withReply path (const (pure ())) 200 (envelope path payload) runCount
+          `shouldReturn` Left Client.StructuredContentDecodeFailed
+      it "decodes scalar JSON surrounded by JSON whitespace" $
+        withReply path (const (pure ())) 200 (envelope path "\t\"cloud\" \r\n") runScalar
+          `shouldReturn` Right ("cloud" :: Text)
+      it "decodes array JSON" $
+        withReply path (const (pure ())) 200 (envelope path "[true,false]") runArray
+          `shouldReturn` Right [True, False]
+
+  it "reports invalid schema ahead of closed admission, while valid schema reaches admission" $ do
+    client <- Client.withClient Client.localConfig pure
+    model <- fixtureModel
+    runChat @WideCount client model `shouldReturn` Left Client.InvalidStructuredSchema
+    result <- runChat @Observation client model
+    case result of
+      Left (Client.StructuredRequestFailed problem) -> do
+        Client.failure problem `shouldBe` Client.ClientClosed
+        Client.failurePhase problem `shouldBe` Client.Admission
+        Client.remoteOutcome problem `shouldBe` Client.Unsent
+      other -> expectationFailure ("expected closed admission, got " ++ show other)
+
+  it "applies the overall deadline to the admitted HTTP call after schema preparation" $
+    withHttp (\peer -> readRequest peer >> sendHeaders peer 200 [("Content-Length", "100")] >> waitForClose peer) $ \port -> do
+      cfg <- localAt port >>= checked "structured timeout" . Client.setLimits
+        Client.defaultLimits { Client.overallTimeoutMicros = 250000 }
+      model <- fixtureModel
+      result <- Client.withClient cfg $ \client -> runGenerate @Observation client model
+      case result of
+        Left (Client.StructuredRequestFailed problem) -> do
+          Client.failure problem `shouldBe` Client.TimedOut Client.OverallDeadline
+          Client.failurePhase problem `shouldBe` Client.ReadBody
+          Client.remoteOutcome problem `shouldBe` Client.ReceivedStatus 200
+        other -> expectationFailure ("expected admitted HTTP call to time out, got " ++ show other)
+
+  it "rejects independently named incompatible definitions before dispatch" $ do
+    let value = ConflictingNames "text" True
+    parseEither (parseJSONVia (codec @ConflictingNames)) (toJSONViaCodec value) `shouldBe` Right value
+    expectSchemaRejection (runChat @ConflictingNames)
+    expectSchemaRejection (runGenerate @ConflictingNames)
+
+  it "shares independently named identical definitions" $ do
+    let path = "/api/chat"
+        checkSchema schema = do
+          first <- referencedDefinition schema ["properties", "first", "$ref"]
+          second <- referencedDefinition schema ["properties", "second", "$ref"]
+          first `shouldBe` second
+          snd first `shouldBe` stringSchema
+    withReply path checkSchema 200 (envelope path "{\"first\":\"cloud\",\"second\":\"sky\"}")
+      runChat `shouldReturn` Right (SharedNames "cloud" "sky")
 
   forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
     it ("resolves nested recursive schema references sent to " ++ show path) $
@@ -136,6 +202,20 @@ spec = describe "structured output recipe" $ do
             checkGrammarValues schema [payload] ["\"cloud\""]
       withReply path checkSchema 200 (envelope path (Text.pack payload)) run
         `shouldReturn` Right (EmptyKey "cloud")
+
+  forM_ [("/api/chat", runChat), ("/api/generate", runGenerate)] $ \(path, run) ->
+    it ("keeps the root alias and a colliding property distinct in " ++ show path) $ do
+      let payload = "{\"\":\"cloud\",\"ref-defs-rootx\":true}"
+          checkSchema schema = do
+            (alias, body) <- referencedDefinition schema ["$ref"]
+            alias `shouldNotBe` "rootx"
+            atKeys ["properties", ""] body `shouldBe` Just stringSchema
+            atKeys ["properties", "ref-defs-rootx"] body `shouldBe`
+              Just (JSON.object ["type" JSON..= JSON.String "boolean"])
+            checkGrammarValues schema [payload]
+              ["\"cloud\"", "{\"\":\"cloud\",\"ref-defs-rootx\":\"true\"}"]
+      withReply path checkSchema 200 (envelope path (Text.pack payload)) run
+        `shouldReturn` Right (EmptyKeyCollision "cloud" True)
 
   forM_ [("Chat", "/api/chat", runChat, runChat, runChat),
          ("Generate", "/api/generate", runGenerate, runGenerate, runGenerate)] $
@@ -219,11 +299,28 @@ spec = describe "structured output recipe" $ do
   it "rejects a fractional literal checked as an integer before dispatch" $
     expectSchemaRejection (runChat @FractionalKind)
 
+  it "uses a definite literal match beside an unresolved named alternative" $ do
+    let path = "/api/chat"
+    withReply path (\schema -> atKeys ["properties", "kind", "const"] schema
+      `shouldBe` Just (JSON.String "circle")) 200 (envelope path "{\"kind\":\"circle\"}")
+      runChat `shouldReturn` Right LiteralUnion
+
+  it "keeps exactly-one matching conservative beside an unresolved alternative" $
+    expectSchemaRejection (runChat @LiteralDisjointUnion)
+
   it "rejects a value-key map before dispatching Chat" $
     expectSchemaRejection (runChat @(Map.Map (Int, Int) Text))
 
   it "rejects a nested value-key map before dispatching Generate" $
     expectSchemaRejection (runGenerate @(Map.Map Text (Map.Map (Int, Int) Text)))
+
+  it "requires an explicit schema for constrained object keys with aliasing spellings" $ do
+    let decodeMap = JSON.eitherDecodeStrict' @(Map.Map Int Int)
+    decodeMap "{\"1\":7}" `shouldBe` Right (Map.singleton 1 7)
+    decodeMap "{\"one\":7}" `shouldSatisfy` either (const True) (const False)
+    fmap Map.size (decodeMap "{\"1\":7,\"01\":8}") `shouldBe` Right 1
+    expectSchemaRejection (runChat @(Map.Map Int Int))
+    expectSchemaRejection (runGenerate @(Map.Map Text (HashMap.HashMap Int Int)))
 
   it "advertises an object for text-key maps and decodes that representation" $ do
     let path = "/api/chat"
@@ -292,6 +389,20 @@ instance HasCodec MarkedGrove where
   codec = object "Marked Grove" $
     MarkedGrove <$> requiredField' "root" .= markedRoot <*> requiredField' "marker" .= groveMarker
 
+data ConflictingNames = ConflictingNames Text Bool deriving (Eq, Show)
+
+instance HasCodec ConflictingNames where
+  codec = object "Conflicting definitions" $
+    ConflictingNames <$> requiredFieldWith' "first" (named "Shared" codec) .= (\(ConflictingNames text _) -> text)
+                     <*> requiredFieldWith' "second" (named "Shared" codec) .= (\(ConflictingNames _ flag) -> flag)
+
+data SharedNames = SharedNames Text Text deriving (Eq, Show)
+
+instance HasCodec SharedNames where
+  codec = object "Identical definitions" $
+    SharedNames <$> requiredFieldWith' "first" (named "Shared" codec) .= (\(SharedNames first _) -> first)
+                <*> requiredFieldWith' "second" (named "Shared" codec) .= (\(SharedNames _ second) -> second)
+
 newtype RuleCollision = RuleCollision { ruleTree :: Tree } deriving (Eq, Show)
 
 instance HasCodec RuleCollision where
@@ -321,6 +432,13 @@ newtype EmptyKey = EmptyKey { emptyKeyValue :: Text } deriving (Eq, Show)
 
 instance HasCodec EmptyKey where
   codec = object "Empty key" (EmptyKey <$> requiredField' "" .= emptyKeyValue)
+
+data EmptyKeyCollision = EmptyKeyCollision Text Bool deriving (Eq, Show)
+
+instance HasCodec EmptyKeyCollision where
+  codec = object "Empty key with collision" $
+    EmptyKeyCollision <$> requiredField' "" .= (\(EmptyKeyCollision text _) -> text)
+                      <*> requiredField' "ref-defs-rootx" .= (\(EmptyKeyCollision _ flag) -> flag)
 
 newtype SignedCount = SignedCount { signedCountValue :: Int64 } deriving (Eq, Show)
 
@@ -414,6 +532,24 @@ instance HasCodec ReorderedCircle where
   codec = object "Reordered circle" $
     ReorderedCircle <$ (requiredField' "kind" .= const ("circle" :: Text))
                     <* (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+
+data LiteralUnion = LiteralUnion deriving (Eq, Show)
+
+instance HasCodec LiteralUnion where
+  codec = object "Literal union" $
+    LiteralUnion <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+                 <* (requiredFieldWith' "kind" branch .= const (Right "circle"))
+    where
+      branch = eitherCodec (named "Flag" (codec @Bool)) (codec @Text)
+
+data LiteralDisjointUnion = LiteralDisjointUnion deriving (Eq, Show)
+
+instance HasCodec LiteralDisjointUnion where
+  codec = object "Disjoint literal union" $
+    LiteralDisjointUnion <$ (requiredFieldWith' "kind" (literalTextCodec "circle") .= const "circle")
+                         <* (requiredFieldWith' "kind" branch .= const (Right "circle"))
+    where
+      branch = disjointEitherCodec (named "Flag" (codec @Bool)) (codec @Text)
 
 data ConflictingKind = ConflictingKind deriving (Eq, Show)
 

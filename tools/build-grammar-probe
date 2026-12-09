@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+# Ollama 8ae8acb pins llama.cpp b12734 in LLAMA_CPP_VERSION.
+revision=52f6e0247a5a7b0aecaa8e70ac128f6942899c4c
+digest=391aef0bfe3811e44c3958c9736cbcdf20c5892074e4d38a19c4636a9afac3b2
+bin_dir="${ZEROSHOT_TOOLS:-$HOME/.local}/bin"
+mkdir -p -- "$bin_dir"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+archive="$scratch/llama.tar.gz"
+source="$scratch/llama"
+curl --fail --silent --show-error --location \
+  "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$revision" --output "$archive"
+printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --status
+mkdir -- "$source"
+tar -xzf "$archive" -C "$source" --strip-components=1
+
+# Link only the grammar engine and its support code. A model and accelerator
+# backends are unnecessary for converting schemas and recognizing JSON text.
+probe="$bin_dir/ollama-client-grammar-b12734"
+c++ -std=c++17 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections \
+  -I "$source/common" -I "$source/src" -I "$source/include" -I "$source/ggml/include" -I "$source/vendor" \
+  grammar/Probe.cpp "$source/common/json-schema-to-grammar.cpp" "$source/common/json-schema.cpp" \
+  "$source/common/json.cpp" "$source/common/common.cpp" "$source/common/trie.cpp" \
+  "$source/common/unicode.cpp" "$source/src/llama-grammar.cpp" -o "$probe"
+printf '%s\n' "$probe"

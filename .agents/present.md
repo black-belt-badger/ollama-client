@@ -1,7 +1,7 @@
 # Present
 
-Integration baseline on 8 December 2026 UTC: Client
-[`c84cdcce5a46e6c5e2b22800039c45016097a911`](https://github.com/black-belt-badger/ollama-client/commit/c84cdcce5a46e6c5e2b22800039c45016097a911).
+Integration baseline: Client
+[`e399df0f37c72afcc174149c9c1458f0e817708d`](https://github.com/black-belt-badger/ollama-client/commit/e399df0f37c72afcc174149c9c1458f0e817708d).
 
 ## What callers can rely on
 
@@ -18,20 +18,25 @@ adds single Chat and Generate helpers that derive the request schema and
 decode the generated content with the caller's `HasCodec` instance. Request
 failures retain the original `ClientError`. Named codec definitions use plain
 aliases at the schema root that avoid property-derived grammar rules.
-A root object with an empty property name uses a reference to preserve its
-grammar entry point. Two-sided integer bounds fit the signed 64-bit range,
+A root object with an empty property name uses a collision-aware reference
+to preserve its grammar entry point. Conflicting named definitions fail
+schema preparation. Generated JSON must use unique member names, including
+in nested or ignored content. Two-sided integer bounds fit the signed 64-bit range,
 with literal alternatives at its edges. Unbounded integer codecs remain
 available. One-sided integer bounds fail schema preparation before dispatch.
 Repeated property checks can use a literal
 that satisfies all their constraints, with each required key emitted once.
 Unsupported intersections fail before dispatch. Derived unions use `anyOf`.
 Disjoint codecs still require exactly one successful decode. Maps with value
-keys require explicit `SchemaFormat`, which also handles runtime-selected fields. This change
+keys or constrained object key decoders require explicit `SchemaFormat`,
+which also handles runtime-selected fields. Schema derivation and generated
+content decoding sit outside Client admission and the invocation timeout.
+The [structured-output follow-up](https://github.com/black-belt-badger/ollama-client/issues/60)
 awaits delivery. Live coverage belongs to Demo.
 [Structured output recipe](../docs/user/cookbook.md#decode-structured-output)
 
-Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.2.0`. All six
-Stack plans lock [API `c1cb4a9c6287ba3976c48261fe85cd6bf2853857`](https://github.com/black-belt-badger/ollama-api/tree/c1cb4a9c6287ba3976c48261fe85cd6bf2853857)
+Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.3.0`. All six
+Stack plans lock [API `2abdd0d9ec17dcfbf286960f5a681fd9d97221b6`](https://github.com/black-belt-badger/ollama-api/tree/2abdd0d9ec17dcfbf286960f5a681fd9d97221b6)
 for development and local archive verification. The API's historical
 [GitHub release `v0.1.2.0`](https://github.com/black-belt-badger/ollama-api/releases/tag/v0.1.2.0)
 points to earlier source at `7ae3f6960228edb0bfdff87c26614ed2937964bf`.
@@ -45,7 +50,7 @@ consumer. Check package contents, installed visibility, and Haddock and guide
 navigation. [Local verification](../CONTRIBUTING.md#local-verification)
 
 [Client PR #42](https://github.com/black-belt-badger/ollama-client/pull/42)
-integrated the API pin above. Its [PR CI](https://github.com/black-belt-badger/ollama-client/actions/runs/48141717058)
+integrated the earlier API development pin. Its [PR CI](https://github.com/black-belt-badger/ollama-client/actions/runs/48141717058)
 passed all six compiler plans separately on the PR head
 `d62147d544af478d0ea2f601f0e752767c59f4f4` and GitHub's proposed merge
 `4d8043541ab4261d17261472d03cf8ce13eed7ff` (both tree

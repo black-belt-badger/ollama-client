@@ -1,26 +1,37 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 module Ollama.Native.Client.Structured.Schema (deriveSchema) where
 
-import Autodocodec (Bounds (..), Codec (..), JSONCodec, ValueCodec, parseJSONVia, toJSONVia)
+import Autodocodec (Bounds (..), Codec (..), JSONCodec)
 import Autodocodec.Schema
   ( JSONSchema (..), KeyRequirement (Required), ObjectSchema (..), jsonSchemaVia, validateAccordingTo )
-import Control.Monad (forM, guard)
+import Control.Monad (foldM, forM, guard)
+import Control.Monad.State.Strict (StateT (..), evalStateT)
 import Control.Monad.Writer.Strict (Writer, runWriter, tell)
-import Data.Aeson (Key, Value (Array, Number, Object, String), object, toJSON, (.=))
+import Data.Aeson
+  ( FromJSONKey (fromJSONKey), FromJSONKeyFunction (FromJSONKeyCoerce), Key
+  , ToJSONKey (toJSONKey), ToJSONKeyFunction (ToJSONKeyText)
+  , Value (Array, Number, Object, String), object, toJSON, (.=)
+  )
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Pair, parseMaybe)
+import Data.Aeson.Types (Pair)
 import Data.Char (isAlphaNum, isAscii)
-import Data.Coerce (Coercible, coerce)
+import Data.Coerce (Coercible)
 import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
+import Data.HashMap.Strict (HashMap)
 import Data.Int (Int64)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
+import Data.Proxy (Proxy (..))
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -29,8 +40,9 @@ type DefinitionIds = Map.Map Text Text
 
 deriveSchema :: JSONCodec a -> Maybe Value
 deriveSchema resultCodec = do
-  guard (supportsObjectMaps [] resultCodec)
-  let (schema, (definitions, references)) = runWriter (collectDefinitions (jsonSchemaVia resultCodec))
+  evalStateT (checkCodec Set.empty resultCodec) Map.empty
+  let (schema, (declared, references)) = runWriter (collectDefinitions (jsonSchemaVia resultCodec))
+  definitions <- foldM insertDefinition Map.empty declared
   guard (all (`Map.member` definitions) references)
   let occupied = propertyRuleNames schema
       ids = definitionIds occupied definitions
@@ -41,18 +53,23 @@ deriveSchema resultCodec = do
   -- The converter names an empty property path "root". Give the enclosing
   -- object a reference rule so the field cannot claim the document's root.
   -- This alias is outside the namespace used for named codecs.
-  let (root, entries) = if Set.member "" occupied
-        then (toJSON (RefSchema "rootx"), ("rootx" .= body) : named)
-        else (body, named)
+  let rootIds = "rootx" : ["root" <> Text.pack (show n) <> "x" | n <- [1 :: Integer ..]]
+  (root, entries) <- if Set.member "" occupied
+    then do
+      alias <- listToMaybe (availableIds occupied rootIds)
+      pure (toJSON (RefSchema alias), (Key.fromText alias .= body) : named)
+    else pure (body, named)
   if null entries then pure root else addKeyword "$defs" (object entries) root
 
 definitionIds :: Set.Set Text -> Map.Map Text JSONSchema -> DefinitionIds
 definitionIds occupied definitions = Map.fromAscList (zip (Map.keys definitions) available)
   where
-    -- Reference rules use the prefix "ref-defs-". End IDs with a letter so
-    -- the converter's numeric suffixes for conflicting rules cannot make one.
-    available = [alias | n <- [1 :: Integer ..], let alias = "def" <> Text.pack (show n) <> "x"
-                      , Set.notMember ("ref-defs-" <> alias) occupied]
+    available = availableIds occupied ["def" <> Text.pack (show n) <> "x" | n <- [1 :: Integer ..]]
+
+-- End generated IDs with a letter so numeric suffixes for conflicting rules
+-- cannot shadow them.
+availableIds :: Set.Set Text -> [Text] -> [Text]
+availableIds occupied = filter (\alias -> Set.notMember ("ref-defs-" <> alias) occupied)
 
 -- Reserve names generated from ordinary property paths. Rules inside a named
 -- definition extend its own reference name with a hyphen, so those descendants
@@ -97,7 +114,8 @@ renderSchema ids schema = case schema of
     pure (object ["type" .= String "object", "additionalProperties" .= values])
   ObjectSchema fields -> renderObjectSchema ids fields
   AnyOfSchema options -> object . pure . ("anyOf" .=) <$> traverse (renderSchema ids) options
-  OneOfSchema options -> object . pure . ("oneOf" .=) <$> traverse (renderSchema ids) options
+  -- The renderer can omit the constraints that made the parsers disjoint.
+  OneOfSchema options -> object . pure . ("anyOf" .=) <$> traverse (renderSchema ids) options
   CommentSchema outer (CommentSchema inner body) -> renderSchema ids (CommentSchema (outer <> "\n" <> inner) body)
   CommentSchema comment inner -> renderSchema ids inner >>= addKeyword "$comment" (String comment)
   IntegerSchema bounds -> renderInteger bounds
@@ -135,7 +153,7 @@ addKeyword _ _ _ = Nothing
 renderObjectSchema :: DefinitionIds -> ObjectSchema -> Maybe Value
 renderObjectSchema ids schema = case schema of
   ObjectAnyOfSchema options -> renderUnion "anyOf" options
-  ObjectOneOfSchema options -> renderUnion "oneOf" options
+  ObjectOneOfSchema options -> renderUnion "anyOf" options
   _ -> case splitObjectConjunction schema of
     (fields, []) -> object . (objectType :) <$> renderFields ids fields
     ([], [conjunct]) -> renderObjectSchema ids conjunct
@@ -202,7 +220,7 @@ literalMatches value schema = case schema of
   ObjectSchema fields -> case value of
     Object values -> objectLiteralMatches values fields
     _ -> pure False
-  AnyOfSchema options -> or <$> traverse (literalMatches value) options
+  AnyOfSchema options -> anyMatch (literalMatches value) options
   OneOfSchema options -> exactlyOne <$> traverse (literalMatches value) options
   CommentSchema _ inner -> literalMatches value inner
   RefSchema _ -> Nothing
@@ -215,51 +233,74 @@ objectLiteralMatches fields schema = case schema of
     Just value -> literalMatches value field
     Nothing -> pure (presence /= Required)
   ObjectAnySchema -> pure True
-  ObjectAnyOfSchema options -> or <$> traverse (objectLiteralMatches fields) options
+  ObjectAnyOfSchema options -> anyMatch (objectLiteralMatches fields) options
   ObjectOneOfSchema options -> exactlyOne <$> traverse (objectLiteralMatches fields) options
   ObjectAllOfSchema options -> and <$> traverse (objectLiteralMatches fields) options
 
 exactlyOne :: NonEmpty Bool -> Bool
 exactlyOne = (== 1) . length . filter id . NonEmpty.toList
 
--- The schema interpreter always renders maps as objects. For either map
--- constructor, an empty object probes Aeson's key representation without
--- requiring an example key or value. Check both directions of the codec.
-supportsObjectMaps :: [Text] -> Codec context input output -> Bool
-supportsObjectMaps seen codec = case codec of
-  mapValue@(MapCodec inner) -> mapUsesObjectEncoding mapValue && supportsObjectMaps seen inner
-  mapValue@(HashMapCodec inner) -> mapUsesObjectEncoding mapValue && supportsObjectMaps seen inner
-  ArrayOfCodec _ inner -> supportsObjectMaps seen inner
-  ObjectOfCodec _ inner -> supportsObjectMaps seen inner
-  EqCodec _ inner -> supportsObjectMaps seen inner
-  BimapCodec _ _ inner -> supportsObjectMaps seen inner
-  EitherCodec _ left right -> supportsObjectMaps seen left && supportsObjectMaps seen right
-  DiscriminatedUnionCodec _ _ alternatives -> all (supportsObjectMaps seen . snd) alternatives
-  CommentCodec _ inner -> supportsObjectMaps seen inner
-  ReferenceCodec name inner -> name `elem` seen || supportsObjectMaps (name : seen) inner
-  RequiredKeyCodec _ inner _ -> supportsObjectMaps seen inner
-  OptionalKeyCodec _ inner _ -> supportsObjectMaps seen inner
-  OptionalKeyWithDefaultCodec _ inner _ _ -> supportsObjectMaps seen inner
-  OptionalKeyWithOmittedDefaultCodec _ inner _ _ -> supportsObjectMaps seen inner
-  ApCodec fields field -> supportsObjectMaps seen fields && supportsObjectMaps seen field
-  NullCodec -> True
-  BoolCodec _ -> True
-  StringCodec _ -> True
-  IntegerCodec _ _ -> True
-  NumberCodec _ _ -> True
-  ValueCodec -> True
-  PureCodec _ -> True
+anyMatch :: (a -> Maybe Bool) -> NonEmpty a -> Maybe Bool
+anyMatch matches = foldr step (Just False)
+  where
+    step branch rest = case matches branch of
+      Just True -> Just True
+      Just False -> rest
+      Nothing -> if rest == Just True then Just True else Nothing
 
-mapUsesObjectEncoding :: Coercible input output => ValueCodec input output -> Bool
-mapUsesObjectEncoding codec = case parseMaybe (parseJSONVia codec) (Object mempty) of
-  Just emptyMap -> case toJSONVia codec (coerce emptyMap) of
-    Object _ -> True
-    _ -> False
-  Nothing -> False
+insertDefinition :: Map.Map Text JSONSchema -> (Text, JSONSchema) -> Maybe (Map.Map Text JSONSchema)
+insertDefinition definitions (name, body) = case Map.lookup name definitions of
+  Nothing -> Just (Map.insert name body definitions)
+  Just previous -> definitions <$ guard (previous == body)
+
+checkCodec :: forall context input output. Set.Set Text -> Codec context input output
+  -> StateT (Map.Map Text JSONSchema) Maybe ()
+checkCodec ancestors codec = case codec of
+  MapCodec (inner :: JSONCodec value) ->
+    guard (hasTextKeys @Map.Map (Proxy @output) (Proxy @value)) >> checkCodec ancestors inner
+  HashMapCodec (inner :: JSONCodec value) ->
+    guard (hasTextKeys @HashMap (Proxy @output) (Proxy @value)) >> checkCodec ancestors inner
+  ArrayOfCodec _ inner -> checkCodec ancestors inner
+  ObjectOfCodec _ inner -> checkCodec ancestors inner
+  EqCodec _ inner -> checkCodec ancestors inner
+  BimapCodec _ _ inner -> checkCodec ancestors inner
+  EitherCodec _ left right -> checkCodec ancestors left >> checkCodec ancestors right
+  DiscriminatedUnionCodec _ _ alternatives -> mapM_ (checkCodec ancestors . snd) alternatives
+  CommentCodec _ inner -> checkCodec ancestors inner
+  ReferenceCodec name inner -> do
+    -- jsonSchemaVia stops at names it has already seen in the whole codec.
+    -- Project each occurrence independently, then stop descent at recursion.
+    let (body, (nested, _)) = runWriter (collectDefinitions (jsonSchemaVia inner))
+    StateT $ \definitions -> do
+      checked <- foldM insertDefinition definitions ((name, body) : nested)
+      pure ((), checked)
+    if Set.member name ancestors then pure () else checkCodec (Set.insert name ancestors) inner
+  RequiredKeyCodec _ inner _ -> checkCodec ancestors inner
+  OptionalKeyCodec _ inner _ -> checkCodec ancestors inner
+  OptionalKeyWithDefaultCodec _ inner _ _ -> checkCodec ancestors inner
+  OptionalKeyWithOmittedDefaultCodec _ inner _ _ -> checkCodec ancestors inner
+  ApCodec fields field -> checkCodec ancestors fields >> checkCodec ancestors field
+  NullCodec -> pure ()
+  BoolCodec _ -> pure ()
+  StringCodec _ -> pure ()
+  IntegerCodec _ _ -> pure ()
+  NumberCodec _ _ -> pure ()
+  ValueCodec -> pure ()
+  PureCodec _ -> pure ()
+
+-- Recover the key type from the map constructor's Coercible evidence.
+-- Aeson text coercions admit every property name and decode it unchanged.
+-- Other key decoders can reject names or alias them. Require an explicit
+-- caller schema for those decoders and for maps encoded as pair arrays.
+hasTextKeys :: forall map key value output. (Coercible (map key value) output, FromJSONKey key, ToJSONKey key)
+  => Proxy output -> Proxy value -> Bool
+hasTextKeys _ _ = case (fromJSONKey @key, toJSONKey @key) of
+  (FromJSONKeyCoerce, ToJSONKeyText _ _) -> True
+  _ -> False
 
 -- Autodocodec emits root-relative references even when it emits their
 -- definitions inside properties or other subschemas.
-type SchemaReferences = (Map.Map Text JSONSchema, [Text])
+type SchemaReferences = ([(Text, JSONSchema)], [Text])
 
 collectDefinitions :: JSONSchema -> Writer SchemaReferences JSONSchema
 collectDefinitions schema = case schema of
@@ -267,16 +308,14 @@ collectDefinitions schema = case schema of
   MapSchema item -> MapSchema <$> collectDefinitions item
   ObjectSchema fields -> ObjectSchema <$> collectObjectDefinitions fields
   AnyOfSchema options -> AnyOfSchema <$> traverse collectDefinitions options
-  -- The renderer can omit constraints that make the codec's parsers disjoint.
-  -- Keep the exactly-one check in the decoder and allow overlap on the wire.
-  OneOfSchema options -> AnyOfSchema <$> traverse collectDefinitions options
+  OneOfSchema options -> OneOfSchema <$> traverse collectDefinitions options
   CommentSchema comment inner -> CommentSchema comment <$> collectDefinitions inner
   RefSchema name -> do
-    tell (Map.empty, [name])
+    tell ([], [name])
     pure schema
   WithDefSchema definitions inner -> do
     lifted <- traverse collectDefinitions definitions
-    tell (lifted, [])
+    tell (Map.toList lifted, [])
     collectDefinitions inner
   _ -> pure schema
 

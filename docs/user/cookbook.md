@@ -17,8 +17,9 @@ or streaming flag breaks the test even if the canned reply still fits.
 | HTTP 503 | A typed status failure and zero progress callbacks |
 | A progress record followed by a terminal record | The callback sees the first text fragment, returns Stop, and the caller receives Stopped |
 
-Run `./tools/verify-release` from the checkout to exercise the consumer
-against both installed source archives. The loopback fixture in `test/Fixture.hs`
+Run `./tools/verify-release` from the checkout to validate both source
+archives and exercise the consumer against the installed Cabal archive.
+The loopback fixture in `test/Fixture.hs`
 handles socket setup and HTTP framing. That setup is the cost of checking
 the actual wire request. For application-only tests of a verdict parser or
 a UI action, passing the Chat operation as an argument can be enough.
@@ -49,13 +50,16 @@ uses plain aliases in the schema so Ollama can resolve references. It reserves
 the grammar rule names that the converter derives from property paths.
 An object with an empty root property name uses a root reference so the
 converter keeps the object as the entry point.
-Use the same name for repeated references to a codec and distinct names for
-distinct codecs. Map codecs whose keys encode as JSON object keys work with
-schema derivation. Maps whose keys are JSON values, such as `Map (Int, Int) Text`,
+Repeated references to the same named definition share an alias. Conflicting
+definitions with the same name fail schema preparation. Schema derivation
+supports maps with unconstrained text keys such as `Map Text Text`. Maps
+whose keys are JSON values, such as `Map (Int, Int) Text`,
 use arrays of key/value pairs in Aeson. For such maps, supply an explicit
 array schema with the [explicit schema recipe](#supply-an-explicit-schema).
-If the codec's object keys must match a format, such as integer strings for
-`Map Int Text`, an explicit schema can express that rule with `propertyNames`.
+Constrained object keys also require an explicit schema. For example, an
+integer-keyed map can use a `propertyNames` rule for canonical integer
+spellings. Use a decoder that checks those spellings before building the map
+if you need to reject aliases such as `"1"` and `"01"` locally.
 
 Client uses `anyOf` for derived unions because the schema branches can
 overlap even when the parsers accept different values. For example, a date
@@ -75,13 +79,21 @@ range. The standard `Word64` codec's maximum exceeds the signed range. Use
 a codec with two supported bounds or supply a compatible format through
 the [explicit schema recipe](#supply-an-explicit-schema).
 
-`InvalidStructuredSchema` means schema preparation failed before dispatch,
-including for unsupported integer bounds, intersections or a map codec with value keys.
+`InvalidStructuredSchema` means schema preparation failed before admission,
+including for unsupported integer bounds, intersections, conflicting names
+or a map codec that needs an explicit schema. It takes precedence over
+`ClientClosed` when the schema is invalid and the Client is closed.
 `StructuredRequestFailed` carries the original `ClientError`, including for
 a malformed Ollama response envelope.
 `StructuredContentDecodeFailed` means the request and its envelope succeeded,
-but the generated text could not be decoded as your type. The codec parses
-the output using its decoding rules. The schema guides generation in Ollama.
+but the generated text failed JSON or codec decoding. Duplicate JSON object
+members are rejected at every depth, including spellings that differ only in
+JSON escaping. Scalar and array results use the same decoder.
+
+The Client's concurrency and overall timeout apply to the admitted
+`runSingle` call, including interpreting the HTTP envelope and releasing
+the response. Schema preparation and generated-content decoding run outside
+that budget. The body byte limit still applies to the whole HTTP response.
 
 Run the recipe with the same setup as the
 [offline Chat walkthrough](public-client-guide.md#run-chat-offline).
@@ -89,14 +101,14 @@ Run the recipe with the same setup as the
 ```sh
 stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write test \
   ollama-client:test:client-spec --run-tests --rerun-tests \
-  --ta='--match "structured output recipe"'
+  --ta='--ignore-dot-hspec --match "structured output recipe"'
 ```
 
 With the paired archives and the Cabal setup from that walkthrough, run:
 
 ```sh
 cabal test ollama-client:test:client-spec --enable-tests \
-  --test-show-details=direct --test-options='--match "structured output recipe"'
+  --test-show-details=direct --test-options='--ignore-dot-hspec --match "structured output recipe"'
 ```
 
 ### Supply an explicit schema
