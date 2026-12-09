@@ -80,6 +80,14 @@ Open the two SVGs from this page and include the updated SVGs with their
 sources. The [local verifier](../../../CONTRIBUTING.md#local-verification)
 checks the links in the checkout and both source archives.
 
+## Release verification
+
+The release verifier runs the checkout tests, checks the source archive,
+then builds and tests the extracted package. It checks installed Haddock,
+runs examples and compiles an independent consumer against the registered
+library. The default compiler CI job also exercises the pinned grammar
+converter and recognizer used by structured output.
+
 ## Prepared operation inventory
 
 | Prepared operation | Configured-server identity | Cloud identity | Builders (prefix each with `prepare`) |
