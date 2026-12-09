@@ -98,10 +98,16 @@ verifyRelease args = do
                                   "examples/OllamaExamples.hs", "examples/StructuredOutput.hs",
                                   "examples/local-chat/Main.hs"]
   forM_ required $ \file -> unless (file `elem` files) (fail ("Source inventory lacks " ++ file))
-  forM_ [stackDir, cabalDir] $ \archiveDir ->
-    verifyArchive root archiveDir inventory archiveDocs snapshotDB snapshotBin apiUnit warnings
+  let package = "ollama-client-0.1.0.0"
+      staged archiveDir = archiveDir </> "staged"
+  forM_ [stackDir, cabalDir] $ \archiveDir -> do
+    let archive = archiveDir </> package ++ ".tar.gz"
+    checkPackage ["archive", root, package, inventory, archive, staged archiveDir]
+    checkPackage ["docs", staged archiveDir </> package, archiveDocs]
+    copyFile inventory (archiveDir </> "contents.txt")
+  verifyConsumer cabalDir snapshotDB snapshotBin apiUnit warnings
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "packaging/stack"]
-  putStrLn ("Verified source and both archive consumers at Git revision " ++ revision)
+  putStrLn ("Verified both archives and the Cabal archive consumer at Git revision " ++ revision)
 
 supported :: [String]
 supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
@@ -179,12 +185,10 @@ packageUnit dbs name = do
     [unit] -> pure unit
     _ -> fail ("Expected one registered unit of " ++ name ++ ", found " ++ show units)
 
-verifyArchive :: FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> String -> [String] -> IO ()
-verifyArchive root archiveDir inventory archiveDocs snapshotDB snapshotBin apiUnit warnings = do
+verifyConsumer :: FilePath -> FilePath -> FilePath -> String -> [String] -> IO ()
+verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings = do
   let package = "ollama-client-0.1.0.0"
-      staging = archiveDir </> "staged"
-      source = staging </> package
-      archive = archiveDir </> package ++ ".tar.gz"
+      source = archiveDir </> "staged" </> package
       installed = archiveDir </> "pkgdb"
       prefix = archiveDir </> "install"
       html = prefix </> "haddock"
@@ -193,9 +197,6 @@ verifyArchive root archiveDir inventory archiveDocs snapshotDB snapshotBin apiUn
       -- The pinned API is registered in the locked snapshot. The checkout
       -- Client lives in a separate package DB that is invisible here.
       databases = [snapshotDB, installed]
-  checkPackage ["archive", root, package, inventory, archive, staging]
-  checkPackage ["docs", source, archiveDocs]
-  copyFile inventory (archiveDir </> "contents.txt")
   callProcess "ghc-pkg" ["init", installed]
   withCurrentDirectory source $ do
     manifest <- readFile "ollama-client.cabal"
@@ -254,7 +255,7 @@ verifyArchive root archiveDir inventory archiveDocs snapshotDB snapshotBin apiUn
       unless (code /= ExitSuccess && all (`isInfixOf` err) ["hidden module", modName]) $
         fail ("Expected an installed hidden-module diagnostic for " ++ modName ++ "\n" ++ out ++ err)
     putStrLn ("Verified " ++ show (length hidden) ++ " hidden imports for " ++ package)
-  putStrLn ("Verified and installed " ++ archive)
+  putStrLn ("Verified and installed " ++ source)
 
 copyTree :: FilePath -> FilePath -> IO ()
 copyTree source target = do

@@ -113,8 +113,8 @@ EXPECTED_SHA="$(git rev-parse HEAD)" ./tools/verify-release --candidate /path/to
 
 The evidence directory under `.stack-work/verification/` contains the checked
 revision, dependency sources, selected API registration, both archives,
-staged trees, installed package databases and compiled consumers. In each
-archive directory, open `install/haddock/index.html` and follow the Client
+both staged trees, and the installed package database and compiled consumer
+under `cabal/`. In that directory, open `install/haddock/index.html` and follow the Client
 module to the shipped guides and examples. Run `consumer/consume` there to
 exercise the installed examples. Use the [archive Chat quickstart](docs/user/public-client-guide.md#run-chat-offline)
 with the matching API archive to replay the reader command.
