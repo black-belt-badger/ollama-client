@@ -4,6 +4,7 @@ synopsis: Managed HTTP client for native Ollama operations
 description: Execute prepared Ollama operations with scoped HTTP and TLS, bounded streaming, and digest-verified blob uploads.
 category: Network
 github: black-belt-badger/ollama-client
+bug-reports: https://github.com/black-belt-badger/ollama-client/issues
 license: MIT
 license-file: LICENSE
 author: Marek Dudek

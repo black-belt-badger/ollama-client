@@ -1,7 +1,7 @@
 # Present
 
 Integration baseline: Client
-[`e399df0f37c72afcc174149c9c1458f0e817708d`](https://github.com/black-belt-badger/ollama-client/commit/e399df0f37c72afcc174149c9c1458f0e817708d).
+[`a42f442e8ab5d15edf90c28dab2a04b889da3c19`](https://github.com/black-belt-badger/ollama-client/commit/a42f442e8ab5d15edf90c28dab2a04b889da3c19).
 
 ## What callers can rely on
 
@@ -42,7 +42,7 @@ keys or partial object key decoders require explicit `SchemaFormat`,
 which also handles runtime-selected fields. Schema derivation and generated
 content decoding sit outside Client admission and the invocation timeout.
 The [structured-output follow-up](https://github.com/black-belt-badger/ollama-client/issues/60)
-awaits delivery. Live coverage belongs to Demo.
+shipped in [PR #70](https://github.com/black-belt-badger/ollama-client/pull/70).
 [Structured output recipe](../docs/user/cookbook.md#decode-structured-output)
 
 Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.3.0`. All six
@@ -68,11 +68,6 @@ passed all six compiler plans separately on the PR head
 The offline inventory covers 46 prepared builders and 57 permitted
 builder/destination pairs, plus the local Embed extensions branch.
 [Background](past.md#pairing-with-the-finished-api)
-
-[Client #36](https://github.com/black-belt-badger/ollama-client/issues/36)
-owns the parity change under review, including the reader journey from
-[Client #37](https://github.com/black-belt-badger/ollama-client/issues/37).
-Use the review's revision and checks for evidence of that change.
 
 ## Release decisions still open
 
