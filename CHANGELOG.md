@@ -4,6 +4,8 @@ These entries describe development before the first Hackage publication.
 
 ## Unreleased
 
+- Rejected bounds on derived JSON Schema `number` types before dispatching
+  structured Chat or Generate.
 - Recorded maintainer contact, shipped release documentation and bounded
   the paired API dependency and test tools.
 - Extended the TLS and certificate-store bounds to admit the X.509 name

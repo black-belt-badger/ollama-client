@@ -8,9 +8,9 @@ import Autodocodec
   ( Bounds (..), Codec (BimapCodec, EqCodec), HasCodec (..), JSONCodec, ObjectCodec, dimapCodec, discriminatedUnionCodec, disjointEitherCodec
   , eitherCodec, integerWithBoundsCodec
   , listCodec, literalTextCodec, mapCodec, mapToDecoder, mapToEncoder, named, object, optionalField', optionalFieldWith', parseJSONVia
-  , requiredField', requiredFieldWith', toJSONViaCodec, (.=)
+  , requiredField', requiredFieldWith', scientificCodec, scientificWithBoundsCodec, toJSONViaCodec, (.=)
   )
-import Autodocodec.Schema (validateAccordingTo)
+import Autodocodec.Schema (jsonSchemaVia, validateAccordingTo)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Monad (foldM, forM_, guard, unless)
 import Data.Aeson (FromJSONKey (..), FromJSONKeyFunction (FromJSONKeyText), ToJSONKey (..))
@@ -244,6 +244,26 @@ spec = describe "structured output recipe" $ do
     it ("keeps unbounded Integer available in " ++ show path) $
       withReply path (`shouldBe` JSON.object ["type" JSON..= JSON.String "integer"]) 200 (envelope path "12345") run
         `shouldReturn` Right (12345 :: Integer)
+
+  it "shows the pinned grammar admitting values below and above fractional bounds" $ do
+    let schema = JSON.toJSON (jsonSchemaVia (codec @BoundedReading))
+    atKeys ["properties", "reading", "minimum"] schema `shouldBe` Just (JSON.Number 1.5)
+    atKeys ["properties", "reading", "maximum"] schema `shouldBe` Just (JSON.Number 2.5)
+    checkGrammarValues schema
+      ["{\"reading\":2.0}", "{\"reading\":1.0}", "{\"reading\":7.5}"] ["{\"reading\":true}"]
+
+  forM_ [("Chat", "/api/chat", runChat @BoundedReading, runChat @CheckedReading),
+         ("Generate", "/api/generate", runGenerate @BoundedReading, runGenerate @CheckedReading)] $
+    \(name, path, bounded, checkedReading) -> describe (name ++ " with fractional numbers") $ do
+      it "rejects a bounded number schema before dispatch" $
+        expectSchemaRejection bounded
+      it "sends an unbounded number schema and applies the final codec validation" $ do
+        let respond payload = withReply path
+              (`shouldBe` JSON.object ["type" JSON..= JSON.String "number"])
+              200 (envelope path payload) checkedReading
+        respond "2.0" `shouldReturn` Right (CheckedReading 2)
+        respond "1.0" `shouldReturn` Left Client.StructuredContentDecodeFailed
+        respond "7.5" `shouldReturn` Left Client.StructuredContentDecodeFailed
 
   forM_ [("Chat", "/api/chat", runChat), ("Generate", "/api/generate", runGenerate)] $
     \(name, path, run) -> describe (name ++ " with disjoint codecs") $ do
@@ -623,6 +643,24 @@ newtype WideCount = WideCount { wideCount :: Word64 } deriving (Eq, Show)
 
 instance HasCodec WideCount where
   codec = object "Wide count" (WideCount <$> requiredField' "count" .= wideCount)
+
+newtype BoundedReading = BoundedReading { readingValue :: Double } deriving (Eq, Show)
+
+instance HasCodec BoundedReading where
+  codec = object "Bounded reading" $
+    BoundedReading <$> requiredFieldWith' "reading" reading .= readingValue
+    where
+      reading = dimapCodec realToFrac realToFrac (scientificWithBoundsCodec (Bounds (Just 1.5) (Just 2.5)))
+
+newtype CheckedReading = CheckedReading Double deriving (Eq, Show)
+
+instance HasCodec CheckedReading where
+  codec = BimapCodec decode encode scientificCodec
+    where
+      decode value
+        | 1.5 <= value && value <= 2.5 = Right (CheckedReading (realToFrac value))
+        | otherwise = Left "Reading outside the supported range"
+      encode (CheckedReading value) = realToFrac value
 
 newtype BoundedCount = BoundedCount { boundedCount :: Word64 } deriving (Eq, Show)
 

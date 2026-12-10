@@ -393,6 +393,9 @@ renderSchema ids schema = case schema of
   CommentSchema outer (CommentSchema inner body) -> renderSchema ids (CommentSchema (outer <> "\n" <> inner) body)
   CommentSchema comment inner -> renderSchema ids inner >>= addKeyword "$comment" (String comment)
   IntegerSchema bounds -> renderInteger bounds
+  -- The pinned converter ignores minimum and maximum on number schemas.
+  NumberSchema (Bounds Nothing Nothing) -> pure (toJSON schema)
+  NumberSchema _ -> Nothing
   RefSchema name -> toJSON . RefSchema <$> Map.lookup name ids
   WithDefSchema _ _ -> Nothing
   _ -> pure (toJSON schema)

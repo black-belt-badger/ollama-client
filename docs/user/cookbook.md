@@ -87,8 +87,13 @@ range. The standard `Word64` codec's maximum exceeds the signed range. Use
 a codec with two supported bounds or supply a compatible format through
 the [explicit schema recipe](#supply-an-explicit-schema).
 
+For both helpers, a derived JSON Schema `number` with a minimum or maximum
+fails preparation. The pinned Ollama grammar converter ignores these bounds.
+Unbounded `number` schemas remain available. To enforce a fractional range
+at decode time, use an unbounded numeric codec with a validating decoder.
+
 `InvalidStructuredSchema` means schema preparation failed before admission,
-including for unsupported integer bounds, intersections, conflicting names
+including for unsupported numeric bounds, intersections, conflicting names
 or a map codec that needs an explicit schema. It takes precedence over
 `ClientClosed` when the schema is invalid and the Client is closed.
 `StructuredRequestFailed` carries the original `ClientError`, including for
