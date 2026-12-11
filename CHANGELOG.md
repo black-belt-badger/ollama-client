@@ -1,9 +1,13 @@
-# Development changelog
+# Changelog
 
-These entries describe development before the first Hackage publication.
+## 0.1.0.0
 
-## Unreleased
+The first Hackage release establishes the public compatibility baseline for
+`ollama-client`.
 
+- Paired Client with Ollama API 0.1.3.0's single-reply checks for Chat and
+  Generate.
+- Repaired instance attribution links in the Hackage documentation archive.
 - Rejected bounds on derived JSON Schema `number` types before dispatching
   structured Chat or Generate.
 - Recorded maintainer contact, shipped release documentation and bounded
@@ -17,8 +21,6 @@ These entries describe development before the first Hackage publication.
   live configuration, streaming and typed failure examples.
 - Added type-derived schemas and typed content decoding for single Chat and
   Generate, with separate request and generated-content failures.
-
-## 0.1.0.0
 
 - Added scoped HTTP/TLS execution for prepared single, streaming and blob
   upload operations. `Ollama.Native.Client` replaces the empty bootstrap module.

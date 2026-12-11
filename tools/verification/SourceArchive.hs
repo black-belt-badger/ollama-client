@@ -4,6 +4,7 @@ module SourceArchive
   ( Archive
   , againstReference
   , againstSource
+  , documentationTree
   , fileNames
   , stageArchive
   ) where
@@ -28,8 +29,8 @@ newtype Archive = Archive (Map.Map FilePath Member)
 
 againstReference :: FilePath -> FilePath -> IO Archive
 againstReference reference candidate = do
-  Archive expected <- readArchive reference
-  actual@(Archive members) <- readArchive candidate
+  Archive expected <- readArchive 128 reference
+  actual@(Archive members) <- readArchive 128 candidate
   checkInventory (Map.keysSet expected) (Map.keysSet members)
   forM_ (Map.toList expected) $ \(name, wanted) ->
     case (wanted, Map.lookup name members) of
@@ -44,7 +45,7 @@ againstReference reference candidate = do
 -- Derive the permitted directories from the exact list of package files.
 againstSource :: FilePath -> FilePath -> [FilePath] -> FilePath -> IO Archive
 againstSource root top paths candidate = do
-  actual@(Archive members) <- readArchive candidate
+  actual@(Archive members) <- readArchive 128 candidate
   let expected = Set.fromList (map (top </>) paths)
       directories = Set.fromList (concatMap parents (Set.toList expected))
   checkInventory expected (Set.fromList (fileNames actual))
@@ -58,6 +59,17 @@ againstSource root top paths candidate = do
         contents <- Bytes.readFile source
         require (contents == bytes) ("Archive contents differ: " ++ name)
   pure actual
+
+documentationTree :: FilePath -> FilePath -> IO Archive
+documentationTree top candidate = do
+  -- Haddock includes more entries than the source distribution.
+  archive@(Archive members) <- readArchive 256 candidate
+  case Map.lookup top members of
+    Just Directory -> pure ()
+    _ -> fail ("Expected documentation root directory: " ++ top)
+  let outside = Set.filter ((/= top) . takeWhile (/= '/')) (Map.keysSet members)
+  require (Set.null outside) ("Unexpected documentation archive paths: " ++ show (Set.toList outside))
+  pure archive
 
 fileNames :: Archive -> [FilePath]
 fileNames (Archive members) = [name | (name, Regular _) <- Map.toList members]
@@ -86,8 +98,8 @@ checkInventory expected actual = do
   require (Set.null extra) ("Unexpected archive paths: " ++ show (Set.toList extra))
   require (Set.null missing) ("Missing archive paths: " ++ show (Set.toList missing))
 
-readArchive :: FilePath -> IO Archive
-readArchive path = withBinaryFile path ReadMode $ \handle -> do
+readArchive :: Int -> FilePath -> IO Archive
+readArchive maxMembers path = withBinaryFile path ReadMode $ \handle -> do
   let params = Zlib.defaultDecompressParams {Zlib.decompressAllMembers = True}
       invalid reason = fail ("Invalid gzip stream: " ++ path ++ ": " ++ reason)
       collect remaining chunks stream = case stream of
@@ -103,10 +115,10 @@ readArchive path = withBinaryFile path ReadMode $ \handle -> do
         Zlib.DecompressStreamError err -> invalid (show err)
   -- Require gzip framing and check every trailer before interpreting tar.
   bytes <- collect (32 * 1024 * 1024) [] (Zlib.decompressIO Zlib.gzipFormat params)
-  either fail pure (readTar bytes)
+  either fail pure (readTar maxMembers bytes)
 
-readTar :: Bytes.ByteString -> Either String Archive
-readTar = go Map.empty
+readTar :: Int -> Bytes.ByteString -> Either String Archive
+readTar maxMembers = go Map.empty
   where
     go members bytes = do
       let (header, rest) = Bytes.splitAt 512 bytes
@@ -127,7 +139,7 @@ readTar = go Map.empty
           let field offset width = Bytes.take width (Bytes.drop offset header)
               kind = Bytes.index header 156
               directory = kind == 53
-          ensure (Map.size members < 128) "Too many TAR archive members"
+          ensure (Map.size members < maxMembers) "Too many TAR archive members"
           claimed <- octal "checksum" (field 148 8)
           let checksum = Bytes.foldl' (\total byte -> total + fromIntegral byte) (8 * 32)
                 (field 0 148 <> Bytes.drop 156 header)

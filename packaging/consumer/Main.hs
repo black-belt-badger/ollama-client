@@ -3,14 +3,20 @@
 -- Compiled in a clean directory against a single installed Client archive.
 module Main (main) where
 
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import qualified Data.Aeson as JSON
 import Data.Aeson ((.=))
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import qualified Data.ByteString as BS
 import Fixture
 import qualified Ollama.Native.Client as Client
-import Ollama.Native.Contracts (BlobUpload (BlobCreated), chatContent, finalMessage)
+import Ollama.Native.Contracts
+  ( BlobUpload (BlobCreated), GenerateOptions (generateInferenceOptions)
+  , InferenceOptions (inferenceKeepAlive), KeepAlive (UnloadImmediately)
+  , Model, chatContent, chatInput, chatToolCalls, defaultChatOptions, defaultInferenceOptions
+  , defaultGenerateOptions, finalMessage, finalOutput, generateContent, generateInput, toolCallName
+  )
+import Ollama.Native.Operations (Destination (ConfiguredServer), prepareChat, prepareGenerate)
 import qualified OllamaExamples as Examples
 import qualified StructuredOutput as Structured
 import System.IO (hClose)
@@ -19,6 +25,7 @@ import System.IO.Temp (withSystemTempFile)
 main :: IO ()
 main = do
   model <- fixtureModel
+  checkInferenceReplies model
   let preview status response = withHttp (servePreview status response) $ \port -> do
         cfg <- localAt port
         Client.withClient cfg $ \client -> do
@@ -104,3 +111,62 @@ main = do
           assert ("/api/blobs/sha256:" `BS.isPrefixOf` wireTarget request && body == "abc")
             "archive consumer received an unexpected upload"
           sendResponse peer 201 ""
+
+checkInferenceReplies :: Model -> IO ()
+checkInferenceReplies model = do
+  let noReply = "{\"done\":true}"
+      emptyChat = "{\"done\":true,\"message\":{\"role\":\"assistant\",\"content\":\"\"}}"
+      toolsOnly = "{\"done\":true,\"message\":{\"role\":\"assistant\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{}}}]}}"
+      chat = withReply "/api/chat" False
+      generate bytes prompt options = withReply "/api/generate" False bytes $ \client ->
+        Client.runSingle client (prepareGenerate ConfiguredServer (generateInput model prompt "" options))
+      assert valid label = unless valid (fail label)
+      malformed label reply = case reply of
+        Left err ->
+          assert (Client.failure err == Client.ProtocolFailed Client.MalformedResponse
+                  && Client.failurePhase err == Client.DecodeBody
+                  && Client.remoteOutcome err == Client.ReceivedStatus 200) label
+        Right _ -> fail label
+  chat noReply (\client -> Examples.ask client model) >>= malformed "ask accepted a missing Chat message"
+  forM_ [(emptyChat, ""), (helloFixture, "Hello!")] $ \(wire, expected) ->
+    chat wire (\client -> Examples.ask client model) >>= \result ->
+      assert (result == Right expected) "wrong ask answer"
+  chat toolsOnly $ \client -> do
+    final <- Client.runSingle client (prepareChat ConfiguredServer (helloInput model)) >>= checked "tool-only Chat"
+    let reply = finalMessage final
+    assert (chatContent reply == "" && map toolCallName (chatToolCalls reply) == ["lookup"])
+      "wrong tool-only Chat message"
+  chat noReply $ \client -> do
+    final <- Client.runSingle client (prepareChat ConfiguredServer (chatInput model [] defaultChatOptions))
+      >>= checked "empty-input Chat"
+    assert (chatContent (finalMessage final) == "") "wrong empty-input Chat message"
+  withReply "/api/chat" True (chatProgressFixture <> "\n" <> noReply <> "\n") $ \client -> do
+    progress <- newIORef []
+    let receivePart part = modifyIORef' progress (chatContent part :) >> pure Client.Continue
+    result <- Examples.live client (helloInput model) receivePart >>= checked "message-less Chat terminator"
+    deltas <- readIORef progress
+    case result of
+      Client.Completed final ->
+        assert (deltas == ["Hel"] && chatContent (finalMessage final) == "") "wrong message-less Chat terminator"
+      Client.Stopped -> fail "Chat stopped before its message-less terminator"
+  generate noReply "Say hello" defaultGenerateOptions >>= malformed "single Generate accepted a missing response"
+  let unload = defaultGenerateOptions
+        {generateInferenceOptions = defaultInferenceOptions {inferenceKeepAlive = Just UnloadImmediately}}
+  forM_ [("{\"done\":true,\"response\":\"\"}", "Say hello", defaultGenerateOptions, ""),
+         ("{\"done\":true,\"response\":\"Hello!\"}", "Say hello", defaultGenerateOptions, "Hello!"),
+         ("{\"done\":true,\"done_reason\":\"load\"}", "", defaultGenerateOptions, ""),
+         ("{\"done\":true,\"done_reason\":\"unload\"}", "", unload, "")] $ \(wire, prompt, options, expected) -> do
+    final <- generate wire prompt options >>= checked "single Generate"
+    assert (generateContent (finalOutput final) == expected) "wrong single Generate text"
+  putStrLn "Installed ask, single Chat and Generate, and message-less stream boundary checks passed"
+  where
+    withReply target streaming response use = withHttp serveReply $ \port ->
+      localAt port >>= \cfg -> Client.withClient cfg use
+      where
+        serveReply peer = do
+          request <- readRequest peer
+          let streamField = if streaming then "\"stream\":true" else "\"stream\":false"
+          unless (wireMethod request == "POST" && wireTarget request == target
+                  && streamField `BS.isInfixOf` wireBody request)
+            (fail "archive consumer received an unexpected inference request")
+          sendResponse peer 200 response

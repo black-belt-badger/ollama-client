@@ -24,7 +24,7 @@ a Git checkout, open `.agents/README.md` for tool-specific configuration and
 discovery walkthroughs.
 
 The setup uses the Areion provider layout also used by
-[Ollama API at `4733e4d`](https://github.com/black-belt-badger/ollama-api/tree/4733e4d47d3b259fe4c00942835c35a8dae3b724).
+[Ollama API at `1e2755f4`](https://github.com/black-belt-badger/ollama-api/tree/1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3).
 The source archive includes the
 shared rules entry point and contributor guidance. Native provider settings,
 profiles, hooks, and verification tooling are available from the Git checkout.
@@ -33,7 +33,7 @@ profiles, hooks, and verification tooling are available from the Git checkout.
 
 From the root of a Git checkout on Linux, put GHC and Haddock 9.10.3, Stack
 3.11.1, cabal-install 3.16.1.0 and Hpack 0.39.6 on `PATH`. Install Git, Bash,
-GNU coreutils, diff, GNU gzip, OpenSSL, zlib development headers and ICU's
+GNU coreutils, diff, GNU tar, GNU gzip, OpenSSL, zlib development headers and ICU's
 `uconv` (`icu-devtools` on Debian or Ubuntu). The first run may download
 dependencies from the checked-in Stack locks. Allow space for both source
 archives and the Cabal archive build in the checkout.
@@ -58,10 +58,16 @@ generate Haddock, copy and register the library. It compiles and runs the
 independent example consumer with the locked API, compiles the live recipe,
 and exercises negative probes for installed hidden modules.
 
-Edit the user guides in Markdown. Haddock links to a pinned GitHub revision
-and to the shipped offline Chat guide. Keep the pinned guide commit in the
-history of the delivered revision. When updating a reader link, verify its
-pinned destination and the shipped Markdown heading.
+The default GHC run also generates Hackage-format Haddock from the Cabal source
+extraction. It repairs generated instance links in a validated staging tree,
+then verifies file and fragment links in the extracted documentation archive.
+The checked tarball is under `cabal/hackage-docs/` in the evidence directory.
+
+Edit the user guides in Markdown and regenerate their bundled HTML with
+`./tools/verify-release --render-guides`. Haddock links to the HTML guides
+and shipped examples. The verifier checks the rendered anchors and compares
+the API revision in the archived package selection page with all six Stack
+locks.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
 cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories
@@ -139,3 +145,5 @@ SHA-256 digests in the PR. Compare the candidate digest before citing the
 results. [Present](.agents/present.md) records the current release state.
 [Ollama API #25](https://github.com/black-belt-badger/ollama-api/issues/25)
 owns version selection, paired candidate inputs and approval for publication.
+The shared dependency-security review, including allowed Cabal resolutions,
+remains a coordinated release gate for the three packages.

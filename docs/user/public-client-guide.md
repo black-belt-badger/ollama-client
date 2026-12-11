@@ -27,9 +27,10 @@ Hspec settings for the recipe.
 
 From the root of an unpacked Client source archive, use Cabal. The
 archive quickstart was tested on Linux with GHC 9.10.3 and cabal-install
-3.16.1.0. Put the matching API archive in the parent directory and create the
-[`cabal.project` shown below](#select-packages) in the unpacked Client
-directory. Change its `packages:` line to
+3.16.1.0. Build the matching API archive from the revision under
+[Select packages](#select-packages) and put it in the parent directory.
+Create the `cabal.project` shown there in the unpacked Client directory.
+Change its `packages:` line to
 `packages: . ../ollama-api-0.1.3.0.tar.gz`. Then run:
 
 ```bash
@@ -74,7 +75,7 @@ constraints:
 ```
 
 For the locked development input, build the API archive with `cabal sdist`
-from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/4733e4d47d3b259fe4c00942835c35a8dae3b724).
+from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3).
 Match release candidates to their recorded revisions. A GitHub release
 with the same version can contain different source.
 
