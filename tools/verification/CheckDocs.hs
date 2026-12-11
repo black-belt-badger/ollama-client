@@ -1,20 +1,32 @@
-module CheckDocs (checkDocs, checkHaddock, checkLinks, docFixtures) where
+{-# LANGUAGE OverloadedStrings #-}
+
+module CheckDocs
+  ( checkDocs, checkGuides, checkHaddock, checkHackageDocs, checkLinks, docFixtures
+  , prepareHackageDocs, renderGuides
+  ) where
 
 import qualified CMarkGFM as Markdown
 import Control.Exception (bracket, tryJust)
-import Control.Monad (foldM, forM_, unless, when)
-import Data.Char (GeneralCategory (..), generalCategory, isLetter, isMark, toLower)
-import Data.List (isInfixOf, mapAccumL)
+import Control.Monad (foldM, forM, forM_, unless, when)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BS8
+import Data.Char (GeneralCategory (..), generalCategory, isHexDigit, isLetter, isMark, toLower)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, mapAccumL, nub, stripPrefix)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Encoding
 import DocLinks (decodePercent, isExternalLink, readUtf8)
-import System.Directory (copyFile, createDirectoryIfMissing, getTemporaryDirectory, removeFile, removePathForcibly)
+import SourceArchive (documentationTree, fileNames, stageArchive)
+import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesFileExist,
+                         getTemporaryDirectory, listDirectory, removeFile, removePathForcibly)
 import System.Exit (ExitCode (..), die)
-import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeExtension)
+import System.FilePath ((</>), isAbsolute, makeRelative, replaceExtension, splitDirectories,
+                        takeDirectory, takeExtension, takeFileName)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (createSymbolicLink, getSymbolicLinkStatus, isDirectory, isRegularFile)
+import System.Posix.Files (createLink, createSymbolicLink, getSymbolicLinkStatus, isDirectory, isRegularFile)
 import System.Posix.Temp (mkdtemp)
-import System.Process (readProcessWithExitCode)
+import System.Process (callProcess, readProcessWithExitCode)
 import Text.HTML.TagSoup (Tag (TagClose, TagOpen, TagText), parseTags, renderTags)
 
 require :: Bool -> String -> IO ()
@@ -38,9 +50,16 @@ markdownTargets = concatMap targets . markdownNodes
       _ -> []
 
 htmlTargets :: String -> [String]
-htmlTargets html =
-  [href | TagOpen name attrs <- parseTags html, map toLower name == "a",
+htmlTargets = tagTargets . parseTags
+
+tagTargets :: [Tag String] -> [String]
+tagTargets tags =
+  [href | TagOpen name attrs <- tags, map toLower name == "a",
           Just href <- [lookup "href" [(map toLower key, value) | (key, value) <- attrs]]]
+
+htmlAnchors :: [Tag String] -> Set.Set String
+htmlAnchors tags = Set.fromList
+  [value | TagOpen name attrs <- tags, (key, value) <- attrs, key == "id" || (name == "a" && key == "name")]
 
 headingAnchors :: String -> [Text.Text]
 headingAnchors source = snd (mapAccumL reserve Map.empty headings)
@@ -77,6 +96,50 @@ structuredExample = "examples/StructuredOutput.hs"
 
 guidePages :: [FilePath]
 guidePages = [manual, guide, cookbook]
+
+renderedGuide :: FilePath -> FilePath
+renderedGuide page = replaceExtension page "html"
+
+-- Only sibling user guides change destinations in the HTML edition.
+renderedLink :: String -> String
+renderedLink href =
+  let (path, suffix) = break (`elem` ("?#" :: String)) href
+  in if path `elem` map takeFileName guidePages then renderedGuide path ++ suffix else href
+
+headingTag :: String -> Bool
+headingTag name = name `elem` ["h1", "h2", "h3", "h4", "h5", "h6"]
+
+renderGuides :: FilePath -> IO ()
+renderGuides = visitGuides BS.writeFile
+
+checkGuides :: FilePath -> IO ()
+checkGuides = visitGuides $ \file expected -> do
+  actual <- BS.readFile file
+  require (actual == expected) ("Stale rendered guide: " ++ file ++ ". Run ./tools/verify-release --render-guides")
+
+visitGuides :: (FilePath -> BS.ByteString -> IO ()) -> FilePath -> IO ()
+visitGuides output root = forM_ guidePages $ \page -> do
+  markdown <- readUtf8 (root </> page)
+  let body = Text.unpack (Markdown.commonmarkToHtml [Markdown.optFootnotes] markdownExtensions (Text.pack markdown))
+      (unused, tags) = mapAccumL addNavigation (map Text.unpack (headingAnchors markdown)) (parseTags body)
+      title = renderTags [TagText (takeWhile (/= '\n') (drop 2 markdown))]
+      html = unlines
+        [ "<!doctype html>", "<!-- Generated from " ++ page ++ " by ./tools/verify-release --render-guides. -->"
+        , "<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        , "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        , "<title>" ++ title ++ "</title>"
+        , "<style>body{font:1rem/1.6 system-ui,sans-serif;max-width:76ch;margin:2rem auto;padding:0 1rem}"
+        , "pre{overflow:auto;padding:1rem;border:1px solid}th,td{padding:.25rem .5rem;text-align:left}</style>"
+        , "</head><body><main>", renderTags tags, "</main></body></html>"
+        ]
+  require (null unused) ("Failed to render headings in " ++ page)
+  output (root </> renderedGuide page) (Encoding.encodeUtf8 (Text.pack html))
+  where
+    addNavigation (anchor : rest) (TagOpen name attrs) | headingTag name =
+      (rest, TagOpen name (("id", anchor) : attrs))
+    addNavigation ids (TagOpen "a" attrs) =
+      (ids, TagOpen "a" [(key, if key == "href" then renderedLink val else val) | (key, val) <- attrs])
+    addNavigation ids tag = (ids, tag)
 
 exampleFiles :: [FilePath]
 exampleFiles = [examples, liveExample, structuredExample]
@@ -127,8 +190,7 @@ checkLocalLink root name link rawPath fragmentRaw = do
   pathName <- decodePercent rawPath
   fragment <- decodePercent (drop 1 fragmentRaw)
   let diagnostic = "Broken documentation link in " ++ name ++ ": " ++ link
-      path = if null pathName then name else takeDirectory name </> pathName
-  relative <- maybe (die diagnostic) pure (resolve path)
+  relative <- maybe (die diagnostic) pure (resolveTarget name pathName)
   exists <- withinCheckout (null fragment) root (splitDirectories relative)
   require exists diagnostic
   let target = root </> relative
@@ -136,15 +198,11 @@ checkLocalLink root name link rawPath fragmentRaw = do
     anchors <- headingAnchors <$> readUtf8 target
     require (Text.pack fragment `elem` anchors)
       ("Broken documentation heading link in " ++ name ++ ": " ++ link)
+  when (takeExtension target == ".html" && not (null fragment)) $ do
+    anchors <- htmlAnchors . parseTags <$> readUtf8 target
+    require (Set.member fragment anchors)
+      ("Missing rendered heading in " ++ target ++ ": #" ++ fragment)
   where
-    resolve path
-      | isAbsolute path = Nothing
-      | otherwise = foldr (</>) "" . reverse <$> foldM step [] (splitDirectories path)
-    step parents "." = Just parents
-    step [] ".." = Nothing
-    step (_ : parents) ".." = Just parents
-    step parents entry = Just (entry : parents)
-
     withinCheckout allowDirectory = walk
       where
         walk _ [] = pure allowDirectory
@@ -159,15 +217,37 @@ checkLocalLink root name link rawPath fragmentRaw = do
               | isDirectory info -> walk path rest
               | otherwise -> pure False
 
+resolveTarget :: FilePath -> FilePath -> Maybe FilePath
+resolveTarget page target
+  | isAbsolute path = Nothing
+  | otherwise = foldr (</>) "" . reverse <$> foldM step [] (splitDirectories path)
+  where
+    path = if null target then page else takeDirectory page </> target
+    step parents "." = Just parents
+    step [] ".." = Nothing
+    step (_ : parents) ".." = Just parents
+    step parents entry = Just (entry : parents)
+
 checkHaddock :: FilePath -> IO ()
 checkHaddock root = do
   indexLinks <- htmlTargets <$> readUtf8 (root </> "index.html")
   require (haddockPage `elem` indexLinks) "Missing Client module link in Haddock index"
+  checkHaddockReader root
+
+checkHaddockReader :: FilePath -> IO ()
+checkHaddockReader root = do
   hrefs <- htmlTargets <$> readUtf8 (root </> haddockPage)
+  forM_ hrefs $ \href -> do
+    let path = takeWhile (\c -> c /= '?' && c /= '#') href
+        pointsTo page = path == page || ("/" ++ page) `isSuffixOf` path
+    when (any pointsTo guidePages) $
+      die ("Haddock must link to the rendered Client guides: " ++ href)
+    when (any (pointsTo . renderedGuide) guidePages) $ do
+      external <- isExternalLink path
+      require (not external) ("Haddock must use the bundled Client guides: " ++ href)
   forM_ haddockLinks $ \link ->
     require (link `elem` hrefs) ("Missing rendered reader link: " ++ link)
-  forM_ (guideTargets ++ [examples, liveExample]) $ \link ->
-    checkTargets root "index.html" [link]
+  checkTargets root haddockPage haddockLinks
   forM_ haddockSymbols $ \symbol -> do
     let names = [prefix ++ namespace ++ symbol
                 | prefix <- ["", haddockPage], namespace <- ["#v:", "#t:"]]
@@ -176,22 +256,182 @@ checkHaddock root = do
 haddockPage :: FilePath
 haddockPage = "Ollama-Native-Client.html"
 
-guideTargets :: [String]
-guideTargets =
-  [ manual, guide ++ "#run-chat-offline", guide ++ "#configure-a-live-server"
-  , cookbook ++ "#stream-an-answer", cookbook ++ "#handle-typed-failures"
-  , cookbook ++ "#decode-structured-output"
+haddockLinks :: [String]
+haddockLinks =
+  [ renderedGuide manual, renderedGuide guide ++ "#run-chat-offline"
+  , renderedGuide guide ++ "#select-packages", renderedGuide guide ++ "#configure-a-live-server"
+  , renderedGuide cookbook ++ "#stream-an-answer", renderedGuide cookbook ++ "#handle-typed-failures"
+  , renderedGuide cookbook ++ "#decode-structured-output", examples, liveExample
   ]
 
-haddockLinks :: [String]
-haddockLinks = map (pinned ++) guideTargets ++ [guide, examples, liveExample]
-  where pinned = "https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/"
+apiRepository :: String
+apiRepository = "https://github.com/black-belt-badger/ollama-api"
+
+lockedApiRevision :: [FilePath] -> IO String
+lockedApiRevision locks = do
+  revisions <- mapM readLock locks
+  case nub revisions of
+    [pin] -> pure pin
+    _ -> die ("Expected a single API revision across the Stack locks: " ++ show (zip locks revisions))
+  where
+    -- Stack writes the revision immediately before the Git URL in both
+    -- the completed and original entries for a Git dependency.
+    readLock lock = do
+      rows <- lines <$> readUtf8 lock
+      let pins = [pin | (row, next) <- zip rows (drop 1 rows),
+                        next == "    git: " ++ apiRepository ++ ".git",
+                        Just pin <- [stripPrefix "    commit: " row]]
+      case pins of
+        [completed, original] | completed == original && length completed == 40
+                                && all isHexDigit completed -> pure completed
+        _ -> die ("Expected matching completed and original API revisions in " ++ lock)
+
+checkGuideApiRevision :: FilePath -> String -> IO ()
+checkGuideApiRevision root pin = do
+  tags <- parseTags <$> readUtf8 (root </> renderedGuide guide)
+  let startsSection (TagOpen "h2" _) = True
+      startsSection _ = False
+      hasId ident (TagOpen "h2" attrs) = lookup "id" attrs == Just ident
+      hasId _ _ = False
+      section ident = tagTargets (takeWhile (not . startsSection) (drop 1 (dropWhile (not . hasId ident) tags)))
+      tree = apiRepository ++ "/tree/"
+      selections = filter (isPrefixOf tree) (section "select-packages")
+  require ("#select-packages" `elem` section "run-chat-offline")
+    "Bundled Chat walkthrough must link to the package selection instructions"
+  require (selections == [tree ++ pin])
+    ("Bundled guide API revision must match the Stack locks: expected " ++ tree ++ pin ++ ", found " ++ show selections)
+  putStrLn ("Verified bundled guide API revision " ++ pin)
 
 haddockSymbols :: [String]
 haddockSymbols =
   [ "withClient", "runSingle", "setServer", "runStream", "runStreamWithTerminal", "ClientError"
   , "runStructuredChat", "runStructuredGenerate", "StructuredOutputError"
   ]
+
+-- Cabal's Hackage layout includes the highlighted source for hidden modules.
+-- Stage a validated archive before changing any generated HTML.
+hackageRoot :: FilePath
+hackageRoot = "ollama-client-0.1.0.0-docs"
+
+withStagedDocs :: FilePath -> FilePath -> (FilePath -> [FilePath] -> IO ()) -> IO ()
+withStagedDocs archive staging action = do
+  verified <- documentationTree hackageRoot archive
+  _ <- stageArchive staging verified
+  action (staging </> hackageRoot) (map (makeRelative hackageRoot) (fileNames verified))
+
+prepareHackageDocs :: FilePath -> FilePath -> [FilePath] -> IO ()
+prepareHackageDocs raw output locks = do
+  apiRevision <- lockedApiRevision locks
+  bracket (mkdtemp (output </> "staging.XXXXXX")) removePathForcibly $ \work -> do
+    let staging = work </> "source"
+        verification = work </> "verified"
+        filename = hackageRoot ++ ".tar.gz"
+        repaired = work </> filename
+    createDirectory staging
+    withStagedDocs raw staging $ \root _ -> repairHaddock root
+    callProcess "tar" ["--format=ustar", "-czf", repaired, "-C", staging, hackageRoot]
+    createDirectory verification
+    withStagedDocs repaired verification (checkHackageLinks apiRevision)
+    createLink repaired (output </> filename)
+
+checkHackageDocs :: FilePath -> [FilePath] -> IO ()
+checkHackageDocs archive locks = do
+  apiRevision <- lockedApiRevision locks
+  temporary <- getTemporaryDirectory
+  bracket (mkdtemp (temporary </> "client-haddock.XXXXXX")) removePathForcibly $ \staging ->
+    withStagedDocs archive staging (checkHackageLinks apiRevision)
+
+hiddenAttributions :: [String]
+hiddenAttributions = map ("Ollama.Native.Client." ++) ["Config", "Runtime", "Stream", "Structured"]
+
+modulePage :: String -> FilePath
+modulePage name = map (\c -> if c == '.' then '-' else c) name ++ ".html"
+
+-- Haddock 2.31 links instance provenance to module pages even when the archive
+-- only includes the corresponding highlighted source. Keep all other HTML.
+repairHaddock :: FilePath -> IO ()
+repairHaddock root = do
+  let page = root </> haddockPage
+      redirect html hidden = do
+        let prefix = "Defined in <a href=\""
+            original = prefix <> BS8.pack (modulePage hidden) <> "\""
+            source = "src/" ++ hidden ++ ".html"
+            chunks = splitBytes original html
+        if original `BS.isInfixOf` html
+          then do
+            exists <- doesFileExist (root </> source)
+            require exists ("Missing hyperlinked Haddock source: " ++ source)
+            putStrLn (modulePage hidden ++ " -> " ++ source ++ " (" ++ show (length chunks - 1) ++ " links)")
+            pure (BS.intercalate (prefix <> BS8.pack source <> "\"") chunks)
+          else pure html
+  html <- BS.readFile page
+  redirected <- foldM redirect html hiddenAttributions
+  let repaired = repairInstanceAnchors redirected
+  when (repaired /= html) (BS.writeFile page repaired)
+
+splitBytes :: BS.ByteString -> BS.ByteString -> [BS.ByteString]
+splitBytes delimiter input =
+  let (prefix, rest) = BS.breakSubstring delimiter input
+  in prefix : if BS.null rest then [] else splitBytes delimiter (BS.drop (BS.length delimiter) rest)
+
+-- Haddock emits bare method anchors inside instances without defining them.
+-- Each method signature gets a target scoped to its enclosing instance.
+repairInstanceAnchors :: BS.ByteString -> BS.ByteString
+repairInstanceAnchors html = case splitBytes details html of
+  first : instances -> BS.intercalate details (first : map repair instances)
+  [] -> html
+  where
+    details = "<details id=\"i:id:"
+    method = "<p class=\"src\"><a href=\"#v:"
+    repair instanceHTML =
+      let (instanceId, _) = BS8.break (== '"') instanceHTML
+          (body, rest) = BS.breakSubstring "</details>" instanceHTML
+      in case splitBytes method body of
+        first : methods -> first <> BS.concat (map (addAnchor instanceId) methods) <> rest
+        [] -> instanceHTML
+    addAnchor instanceId signature =
+      let (name, suffix) = BS8.break (== '"') signature
+          (declaration, rest) = BS.breakSubstring "</p>" suffix
+          original = "\"#v:" <> name <> "\""
+          anchor = "i:id:" <> instanceId <> ":v:" <> name
+      in "<p class=\"src\" id=\"" <> anchor <> "\"><a href=\"#" <> anchor <>
+         BS.intercalate ("\"#" <> anchor <> "\"") (splitBytes original declaration) <> rest
+
+checkHackageLinks :: String -> FilePath -> [FilePath] -> IO ()
+checkHackageLinks apiRevision root files = do
+  indexLinks <- htmlTargets <$> readUtf8 (root </> "doc-index.html")
+  require (any ((== haddockPage) . takeWhile (/= '#')) indexLinks)
+    "Missing Client module link in Hackage Haddock index"
+  forM_ hiddenAttributions $ \hidden ->
+    require (modulePage hidden `notElem` files) ("Unexpected hidden Haddock module page: " ++ hidden)
+  pages <- forM (filter ((== ".html") . takeExtension) files) $ \page -> do
+    tags <- parseTags <$> readUtf8 (root </> page)
+    let targets = Set.fromList
+          [value | TagOpen name attrs <- tags, (key, value) <- attrs,
+            (name, key) `elem` [("a", "href"), ("link", "href"), ("script", "src"), ("img", "src")]]
+    pure (page, (targets, htmlAnchors tags))
+  let indexed = Map.fromList pages
+      members = Set.fromList files
+  broken <- fmap concat $ forM pages $ \(page, (targets, _)) -> do
+    fmap concat $ forM (Set.toAscList targets) $ \link -> do
+      let (linkPath, fragmentRaw) = break (== '#') link
+          (rawPath, _) = break (== '?') linkPath
+          diagnostic = "Broken Haddock archive link in " ++ page ++ ": " ++ link
+      external <- isExternalLink rawPath
+      if "file:" `isPrefixOf` map toLower rawPath
+        then pure [diagnostic]
+        else if external || "/package/" `isPrefixOf` rawPath
+          then pure []
+          else do
+            path <- decodePercent rawPath
+            fragment <- decodePercent (drop 1 fragmentRaw)
+            let valid target = Set.member target members &&
+                  (null fragment || maybe True (Set.member fragment . snd) (Map.lookup target indexed))
+            pure [diagnostic | not (maybe False valid (resolveTarget page path))]
+  require (null broken) (unlines broken)
+  checkHaddockReader root
+  checkGuideApiRevision root apiRevision
+  putStrLn ("Verified file and fragment links in " ++ show (length pages) ++ " Haddock archive pages")
 
 docFixtures :: FilePath -> IO ()
 docFixtures checker = do
@@ -232,6 +472,7 @@ renderedFixtures checker root = do
   forM_ (guidePages ++ exampleFiles) $ \file -> do
     createDirectoryIfMissing True (takeDirectory (root </> file))
     copyFile file (root </> file)
+  renderGuides root
   let anchors = renderTags . concatMap (\href -> [TagOpen "a" [("href", href)], TagText "link", TagClose "a"])
       writeModule links = writeFile (root </> haddockPage) (anchors (links ++ map ("#v:" ++) haddockSymbols))
       run = readProcessWithExitCode checker ["haddock", root] ""
@@ -243,11 +484,86 @@ renderedFixtures checker root = do
   writeModule haddockLinks
   (code, out, err) <- run
   require (code == ExitSuccess) ("Valid rendered fixture failed: " ++ out ++ err)
-  writeModule [manual, guide, cookbook, examples, liveExample]
+  writeModule [renderedGuide manual, renderedGuide guide, renderedGuide cookbook, examples, liveExample]
   reject "Missing rendered reader link"
+  writeModule (haddockLinks ++ [guide ++ "#run-chat-offline"])
+  reject "Haddock must link to the rendered Client guides"
+  writeModule (haddockLinks ++ ["https://github.com/example/client/blob/old/" ++ renderedGuide guide ++ "#run-chat-offline"])
+  reject "Haddock must use the bundled Client guide"
   writeModule haddockLinks
-  writeFile (root </> guide) "# Missing headings\n"
-  reject "Broken documentation heading link"
-  copyFile guide (root </> guide)
+  writeFile (root </> renderedGuide guide) "<h2>Run Chat offline</h2>"
+  reject "Missing rendered heading"
+  renderGuides root
   removeFile (root </> examples)
   reject "Broken documentation link"
+  copyFile examples (root </> examples)
+  hackageFixtures checker root (anchors (haddockLinks ++ map ("#v:" ++) haddockSymbols))
+
+hackageFixtures :: FilePath -> FilePath -> String -> IO ()
+hackageFixtures checker root moduleHtml = do
+  let input = root </> "input"
+      tree = input </> hackageRoot
+      output = root </> "output"
+      raw = root </> "raw.tar.gz"
+      hidden = "Ollama.Native.Client.Config"
+      source = "src/" ++ hidden ++ ".html"
+      page = tree </> haddockPage
+      lock = root </> "stack.yaml.lock"
+      otherLock = root </> "other.yaml.lock"
+      oldRevision = "4733e4d47d3b259fe4c00942835c35a8dae3b724"
+      commit = "    commit: " ++ oldRevision
+      gitUrl = "    git: " ++ apiRepository ++ ".git"
+      attribution = "Defined in <a href=\"" ++ modulePage hidden ++ "\">Config</a>"
+      method ident = "<details id=\"i:id:" ++ ident ++ "\"><p class=\"src\"><a href=\"#v:show\">show</a></p></details>"
+      symbols = concatMap (\name -> "<span id=\"v:" ++ name ++ "\"></span>") haddockSymbols
+      broken = moduleHtml ++ symbols ++ attribution ++ method "one" ++ method "two"
+      pack = callProcess "tar" ["--format=ustar", "-czf", raw, "-C", input, hackageRoot]
+      run args = readProcessWithExitCode checker args ""
+      prepare = run ["prepare-hackage-docs", raw, output, lock]
+      rejected diagnostic (code, out, err) =
+        require (code /= ExitSuccess && diagnostic `isInfixOf` (out ++ err))
+          ("Expected Haddock archive rejection for " ++ diagnostic ++ ": " ++ out ++ err)
+      empty = listDirectory output >>= \files -> require (null files) "Rejected Haddock archive left output"
+  createDirectoryIfMissing True (takeDirectory (tree </> source))
+  createDirectory output
+  copyFile "stack.yaml.lock" lock
+  writeFile otherLock $ unlines ["packages:", "- completed:", commit, gitUrl, "  original:", commit, gitUrl]
+  forM_ (["index.html"] ++ guidePages ++ map renderedGuide guidePages ++ exampleFiles) $ \file -> do
+    createDirectoryIfMissing True (takeDirectory (tree </> file))
+    copyFile (root </> file) (tree </> file)
+  writeFile (tree </> source) "<p>Config source</p>"
+  copyFile (tree </> "index.html") (tree </> "doc-index.html")
+  writeFile page broken
+  pack
+  run ["check-hackage-docs", raw, lock] >>= rejected (modulePage hidden)
+  run ["prepare-hackage-docs", raw, output, lock, otherLock] >>= rejected "single API revision across the Stack locks"
+  empty
+  writeFile page (broken ++ "<a href=\"#absent\">broken</a>")
+  pack
+  prepare >>= rejected "#absent"
+  empty
+  writeFile page broken
+  createSymbolicLink haddockPage (tree </> "alias.html")
+  pack
+  prepare >>= rejected "Unexpected TAR member typeflag"
+  empty
+  removeFile (tree </> "alias.html")
+  let htmlGuide = renderedGuide guide
+      replacePin tag@(TagOpen "a" attrs)
+        | Just href <- lookup "href" attrs
+        , (apiRepository ++ "/tree/") `isPrefixOf` href =
+          TagOpen "a" (("href", apiRepository ++ "/tree/" ++ oldRevision) : filter ((/= "href") . fst) attrs)
+        | otherwise = tag
+      replacePin tag = tag
+  rendered <- readUtf8 (root </> htmlGuide)
+  writeFile (tree </> htmlGuide) (renderTags (map replacePin (parseTags rendered)))
+  pack
+  prepare >>= rejected "Bundled guide API revision must match the Stack locks"
+  empty
+  copyFile (root </> htmlGuide) (tree </> htmlGuide)
+  pack
+  (code, out, err) <- prepare
+  require (code == ExitSuccess) ("Valid Hackage documentation did not repair: " ++ out ++ err)
+  original <- readUtf8 page
+  require (original == broken) "Haddock preparation modified the source tree"
+  putStrLn "Hackage archive link and staging fixtures passed"

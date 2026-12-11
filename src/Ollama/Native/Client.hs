@@ -1,22 +1,23 @@
 -- | Scoped HTTP execution for the public pure Ollama API. Prepare an operation
 -- with @Ollama.Native.Operations@, then choose the corresponding executor.
 --
--- Start from the <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/README.md user manual> or follow the
--- <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/public-client-guide.md#run-chat-offline offline Chat walkthrough>. The recipe
--- prepares a request with @prepareChat@ and executes it with 'runSingle'.
--- The source archive includes a <docs/user/public-client-guide.md copy of the walkthrough>.
+-- Follow the bundled <docs/user/public-client-guide.html#run-chat-offline offline Chat walkthrough>
+-- and <docs/user/public-client-guide.html#select-packages package selection instructions>
+-- to use the API revision locked for this Client. The recipe prepares a request
+-- with @prepareChat@ and executes it with 'runSingle'. See the
+-- <docs/user/README.html user manual> for other recipes.
 -- To execute the same request against Ollama,
--- <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/public-client-guide.md#configure-a-live-server configure a live server>
+-- <docs/user/public-client-guide.html#configure-a-live-server configure a live server>
 -- with 'setServer' and open a 'withClient' scope. See the shipped
 -- <examples/local-chat/Main.hs local executable> and
 -- <examples/OllamaExamples.hs shared recipes>.
 --
--- Learn to <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/cookbook.md#stream-an-answer stream an answer> with
+-- Learn to <docs/user/cookbook.html#stream-an-answer stream an answer> with
 -- 'runStream' or 'runStreamWithTerminal' and
--- <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/cookbook.md#handle-typed-failures handle typed failures>. Use
+-- <docs/user/cookbook.html#handle-typed-failures handle typed failures>. Use
 -- t'ClientError' to tell an unsent operation from an uncertain or confirmed
 -- outcome.
--- For <https://github.com/black-belt-badger/ollama-client/blob/655591dff3c0f7ca4855777741e504fb17d60445/docs/user/cookbook.md#decode-structured-output structured output>,
+-- For <docs/user/cookbook.html#decode-structured-output structured output>,
 -- use 'runStructuredChat' or 'runStructuredGenerate' with a result codec.
 -- Match t'StructuredOutputError' to distinguish execution and content failures.
 module Ollama.Native.Client

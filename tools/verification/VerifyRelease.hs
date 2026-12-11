@@ -25,6 +25,7 @@ main = do
         verifyManifest scratch
         checkCabalProjectIsolation scratch
       checkPackage ["archive-fixtures"]
+    ["--render-guides"] -> checkPackage ["render-guides", "."]
     _ -> verifyRelease args
 
 verifyRelease :: [String] -> IO ()
@@ -48,8 +49,7 @@ verifyRelease args = do
     dirty <- readProcess "git" ["status", "--porcelain", "--untracked-files=normal"] ""
     unless (null dirty) (fail "exact-head verification requires a clean checkout")
   putStrLn ("Verifying Client " ++ revision ++ " with GHC " ++ version)
-  let stackPlan = if version == "9.10.3" then "stack.yaml" else "packaging/stack/" ++ version ++ ".yaml"
-      stackArgs = ["--stack-yaml", stackPlan, "--system-ghc", "--no-install-ghc", "--lock-file", "error-on-write"]
+  let stackArgs = ["--stack-yaml", stackPlan version, "--system-ghc", "--no-install-ghc", "--lock-file", "error-on-write"]
       stack = callProcess "stack" . (stackArgs ++)
       askStack options = trim <$> readProcess "stack" (stackArgs ++ options) ""
       warnings = ["-Wall", "-Wcompat", "-Werror"]
@@ -72,6 +72,7 @@ verifyRelease args = do
   tracked <- gitFiles
   writeFile checkoutDocs (unlines (markdown tracked))
   checkPackage ["doc-fixtures"]
+  checkPackage ["check-guides", root]
   checkPackage ["docs", root, checkoutDocs]
   checkPackage ["archive-fixtures"]
   checkCabalProjectIsolation candidate
@@ -112,12 +113,16 @@ verifyRelease args = do
     checkPackage ["archive", root, package, inventory, archive, staged archiveDir]
     checkPackage ["docs", staged archiveDir </> package, archiveDocs]
     copyFile inventory (archiveDir </> "contents.txt")
-  verifyConsumer cabalDir snapshotDB snapshotBin apiUnit warnings
+  verifyConsumer cabalDir snapshotDB snapshotBin apiUnit warnings (version == "9.10.3")
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "packaging/stack"]
   putStrLn ("Verified both archives and the Cabal archive consumer at Git revision " ++ revision)
 
 supported :: [String]
 supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
+
+stackPlan :: String -> FilePath
+stackPlan "9.10.3" = "stack.yaml"
+stackPlan version = "packaging/stack/" ++ version ++ ".yaml"
 
 hspecOptions :: [String]
 hspecOptions = ["--ignore-dot-hspec", "--fail-on=empty", "--seed=9124"]
@@ -165,6 +170,7 @@ releaseFiles =
   , ".agents/HARNESS.md", ".agents/past.md", ".agents/present.md"
   , "docs/README.md", "docs/agents.md", "docs/user/README.md"
   , "docs/user/public-client-guide.md", "docs/user/cookbook.md"
+  , "docs/user/README.html", "docs/user/public-client-guide.html", "docs/user/cookbook.html"
   , "docs/developer/architecture/README.md"
   , "docs/developer/architecture/client-components.puml", "docs/developer/architecture/client-components.svg"
   , "docs/developer/architecture/chat-stream.puml", "docs/developer/architecture/chat-stream.svg"
@@ -231,8 +237,9 @@ packageUnit dbs name = do
     [unit] -> pure unit
     _ -> fail ("Expected one registered unit of " ++ name ++ ", found " ++ show units)
 
-verifyConsumer :: FilePath -> FilePath -> FilePath -> String -> [String] -> IO ()
-verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings = do
+verifyConsumer :: FilePath -> FilePath -> FilePath -> String -> [String] -> Bool -> IO ()
+verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDocs = do
+  checkout <- getCurrentDirectory
   let package = "ollama-client-0.1.0.0"
       source = archiveDir </> "staged" </> package
       installed = archiveDir </> "pkgdb"
@@ -261,6 +268,14 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings = do
     setup "haddock" []
     setup "copy" []
     setup "register" ["--gen-pkg-config=" ++ conf]
+    when buildHackageDocs $ do
+      let output = archiveDir </> "hackage-docs"
+          raw = output </> "raw.tar.gz"
+      createDirectory output
+      setup "haddock" ["--for-hackage"]
+      callProcess "tar" ["--format=ustar", "-czf", raw, "-C", "dist-archive/doc/html", package ++ "-docs"]
+      let locks = map (\version -> checkout </> stackPlan version ++ ".lock") supported
+      checkPackage (["prepare-hackage-docs", raw, output] ++ locks)
   checkPackage ["haddock", html]
   callProcess "ghc-pkg" (packageDBs databases ++ ["register", conf])
   clientUnit <- packageUnit databases package
