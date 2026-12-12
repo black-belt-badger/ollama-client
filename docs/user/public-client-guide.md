@@ -69,19 +69,22 @@ this `cabal.project`:
 ```cabal
 packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
 constraints:
-  text-iso8601 >= 0.1.1.2,
-  crypton-x509 >= 1.9.1,
-  crypton-x509-validation >= 1.9.1
+  text-iso8601 >= 0.1.1.2
 ```
 
 For the locked development input, build the API archive with `cabal sdist`
 from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3).
 Match release candidates to their recorded revisions. A GitHub release
 with the same version can contain different source.
+The coordinated Client and Demo repin and archive rebuild are pending
+publication of the [API dependency update](https://github.com/black-belt-badger/ollama-api/issues/139)
+to GitHub.
 
-Carry the two X.509 constraints into Cabal projects that use the Client
-over HTTPS. They select certificate libraries that enforce X.509 Name
-Constraints. [HSEC-2026-0008](https://haskell.github.io/security-advisories/advisory/HSEC-2026-0008.html)
+Client's Cabal metadata requires `crypton-x509 >= 1.11.1` and
+`crypton-x509-validation >= 1.11.0` for the certificate fixes.
+[HSEC-2026-0008](https://haskell.github.io/security-advisories/advisory/HSEC-2026-0008.html) ·
+[HSEC-2026-0016](https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0016.md) ·
+[HSEC-2026-0019](https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0019.md)
 
 ## Configure a live server
 

@@ -12,9 +12,8 @@ The first Hackage release establishes the public compatibility baseline for
   structured Chat or Generate.
 - Recorded maintainer contact, shipped release documentation and bounded
   the paired API dependency and test tools.
-- Extended the TLS and certificate-store bounds to admit the X.509 name
-  constraints fixes. Documented the minimum fixed versions for Cabal
-  consumers.
+- Require the X.509 fixes for HSEC-2026-0008, HSEC-2026-0016 and
+  HSEC-2026-0019 in Cabal and all six Stack plans.
 - Organized the user manual, architecture and contributor guidance, and
   verified that both source archives include the relocated documents.
 - Linked README and Haddock readers to the offline Chat quickstart and to

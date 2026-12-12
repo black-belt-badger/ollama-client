@@ -5,12 +5,12 @@
 
 packages:
 - completed:
-    hackage: crypton-2.1.12@sha256:271c135fba198480b79f0b305a85d4d33b97e7da2e64a186e21e5d9e592c36b6,38136
+    hackage: crypton-2.3.0@sha256:a45cde4867558d02fcb22b337e54fe52a9fe6fa2bd100dbef61b3fb70897de11,43769
     pantry-tree:
-      sha256: dba058755ba248925f63c7c40254026d5a9b900517ddae781aa9423eeec804e1
-      size: 60765
+      sha256: 99b0ba61bedaf35d4ced87053e6a16ecd5120b74bf3fe67c81adafd49a5cbe14
+      size: 63887
   original:
-    hackage: crypton-2.1.12
+    hackage: crypton-2.3.0
 - completed:
     hackage: crypton-asn1-encoding-0.10.0@sha256:45494a1723a047a815d0d620481c1028dca28a4ea5cf2554868687da90753961,2497
     pantry-tree:
@@ -33,40 +33,33 @@ packages:
   original:
     hackage: crypton-asn1-types-0.4.1
 - completed:
-    hackage: crypton-pem-0.3.0@sha256:fd7e60d8c3a2d7c43bc3cfec95e6df1f0f05ee08d7d038bb9f9074a1001cc046,1641
+    hackage: crypton-x509-1.11.1@sha256:85436ef594d4433da5f83d00e76cab0b96127286829cfd56224dce0fef282ee7,2120
     pantry-tree:
-      sha256: c5faee5674a44855fcd555b7c4b14fdeb30fe3b4fe9f4278dbf263c950592e6f
-      size: 551
+      sha256: a85efe428d4dacfe0ccfb84dbbde8f6021885def27ce23fa86361106f5f83701
+      size: 1256
   original:
-    hackage: crypton-pem-0.3.0
+    hackage: crypton-x509-1.11.1
 - completed:
-    hackage: crypton-x509-1.9.1@sha256:649d829299409e65675bbb1f81e6a4f25e2578a77a4a4b99314ca26e678bd05a,2024
+    hackage: crypton-x509-store-1.10.2@sha256:1bc536e5f6b30aa37d56d69b0e8ba4d5ea6929179deea6cbad4ad3c870339f45,1827
     pantry-tree:
-      sha256: 295343a27e61b51edde98ff3ac2ec11657b00b7e239d60376c7285bf3cf8dc8e
-      size: 1132
+      sha256: 542546325a813c7a1b8579b70c3e9d05a032ee4244ac32468a9042fabd2a4aae
+      size: 520
   original:
-    hackage: crypton-x509-1.9.1
+    hackage: crypton-x509-store-1.10.2
 - completed:
-    hackage: crypton-x509-store-1.9.0@sha256:ad388a99b25d8c11727d96f9f933341aaba0ef8cbfee1dccf3c1a09568674cc4,1714
+    hackage: crypton-x509-system-1.10.2@sha256:d35813a022b0b482b30b836ee71130897f90a3e780b7bf842116280397f9b05e,1538
     pantry-tree:
-      sha256: e08654254a48592b52e876413d320d468fe7beae6ceefde7cc8f5a830e5fa9c4
-      size: 458
+      sha256: e9ecea7743e7f9f2d72396d6eea483f64093dce5407f50ccab587ffa0244d9ef
+      size: 620
   original:
-    hackage: crypton-x509-store-1.9.0
+    hackage: crypton-x509-system-1.10.2
 - completed:
-    hackage: crypton-x509-system-1.9.0@sha256:ccdc92bf98d7693c63dc680ff665b6487a28a701003dbee6695a6dbd38244392,1539
+    hackage: crypton-x509-validation-1.11.0@sha256:f669b8d476c3db857f5c72204d6b44e019c8939dc6da16781e4c221cb45983e9,2092
     pantry-tree:
-      sha256: ff147d414b88b2ed368ad2d28167ba3126cd180aa2932555563e7a089d807775
-      size: 512
+      sha256: db0e96bdae975d6dee63a87219e005d61c7e67fed3eb6a9dc52d83c1305387f7
+      size: 766
   original:
-    hackage: crypton-x509-system-1.9.0
-- completed:
-    hackage: crypton-x509-validation-1.9.1@sha256:4d3d2161752cde314f0f70bc5f40afd2d7bfafbd7213e47c8e1876d444d1cdd0,2113
-    pantry-tree:
-      sha256: 509ac0393429fa3dbfa8cee5f1d768f43765cad0be5c0d1ecdcf250a4aa82c3b
-      size: 691
-  original:
-    hackage: crypton-x509-validation-1.9.1
+    hackage: crypton-x509-validation-1.11.0
 - completed:
     hackage: time-hourglass-0.3.0@sha256:ee02356fe24919ec43ae17fc0007398c2fd0bbe822833b2d7a9c849537b90580,3114
     pantry-tree:
@@ -75,19 +68,12 @@ packages:
   original:
     hackage: time-hourglass-0.3.0
 - completed:
-    hackage: hpke-0.2.1@sha256:d2204dd37187e46c44511b65bfb51ed0797501da36709a42d0cd57dc988289d8,1851
+    hackage: hpke-0.4.0@sha256:cb67e334dc43ac548a7a537e49bd13ed12cf4574dd05e8bc946365e37e5638e7,2050
     pantry-tree:
-      sha256: 3e65bce1cdab77b06b4a0b076057f123de53ce282eabefe12e2038d6225dae29
-      size: 1380
+      sha256: 8921aa6d06f8f3452806008ab2fa48eff3183c6b16e2ee00d405f1980706649e
+      size: 1560
   original:
-    hackage: hpke-0.2.1
-- completed:
-    hackage: mlkem-0.2.3.0@sha256:302c52d7c880efdc567d812e2e7490dc08a85e155daaa9c12d157d997c8568d2,4821
-    pantry-tree:
-      sha256: 88fcf1feadbe015f945804793dad27e402748fe595c90856d19bdb0ac38f61af
-      size: 1831
-  original:
-    hackage: mlkem-0.2.3.0
+    hackage: hpke-0.4.0
 - completed:
     hackage: ram-0.22.1@sha256:ae1111ae126f1c89f54ff6d616d25a78db0db6e1e76e20a13d1526dc6afe37e8,2814
     pantry-tree:
@@ -96,22 +82,29 @@ packages:
   original:
     hackage: ram-0.22.1
 - completed:
-    hackage: tls-2.4.9@sha256:f21eb2216bff860c66d647465de760a7d461b1a7a0ba05fe437eb8f6fee3e3dc,7445
+    hackage: tls-2.6.5@sha256:d5dd8019548db659c39b4053651d834be05c427e11e202d8a3b364af50b92a3d,6749
     pantry-tree:
-      sha256: f8728afbd54dc431e6bc42191811ce65c40c568be8f5b4cf782c82d16e5fb8df
-      size: 7191
+      sha256: 9a24a6f2ff8e96e1866b82250c37ae69a385a0a99442616759319324298a5e10
+      size: 7314
   original:
-    hackage: tls-2.4.9
+    hackage: tls-2.6.5
 - completed:
-    commit: 1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3
+    hackage: unordered-containers-0.2.21.1@sha256:56ff0565dfa28c7ea51db427d1aa5bf7d171f5a596ae8d357b93891a9b1cdc0c,3860
+    pantry-tree:
+      sha256: 350aa2624cf6e12cb88e9cc7aef046c5c708334dd80b4f3f5c31289737a94178
+      size: 1848
+  original:
+    hackage: unordered-containers-0.2.21.1
+- completed:
+    commit: 9b4e5e97fd412a509f220952497641b76fb0780c
     git: https://github.com/black-belt-badger/ollama-api.git
     name: ollama-api
     pantry-tree:
-      sha256: 977a88df26cfb9f5d902a1091ffb3978e481d74a76b323f3193ed76190595dfd
-      size: 12033
+      sha256: 27122a75c7111067e2785a1771ffd571ea8f608ccb7867b83de78325eeb48209
+      size: 12036
     version: 0.1.3.0
   original:
-    commit: 1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3
+    commit: 9b4e5e97fd412a509f220952497641b76fb0780c
     git: https://github.com/black-belt-badger/ollama-api.git
 - completed:
     hackage: os-string-2.0.11@sha256:145faf9d57c4e3dc799708ffc5880f3592010e024209dc7aca78466c56487656,3768
