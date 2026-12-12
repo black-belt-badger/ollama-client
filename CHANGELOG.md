@@ -7,6 +7,8 @@ The first Hackage release establishes the public compatibility baseline for
 
 - Paired Client with Ollama API 0.1.3.0's single-reply checks for Chat and
   Generate.
+- Require validity-containers and validity-text versions compatible with the
+  structured-output dependencies and the UTF-8 representation in text 2.
 - Repaired instance attribution links in the Hackage documentation archive.
 - Rejected bounds on derived JSON Schema `number` types before dispatching
   structured Chat or Generate.

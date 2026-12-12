@@ -64,6 +64,10 @@ dependencies:
   - tls >= 2.1.8 && < 2.7
   - unix >= 2.7 && < 2.9
   - unordered-containers >= 0.2 && < 0.3
+  # Older validity-containers releases implement the removed isValid method.
+  - validity-containers >= 0.3.0.0 && < 0.6
+  # Text 2 uses UTF-8 internally; 0.3.1.2 adds the corresponding checks.
+  - validity-text >= 0.3.1.2 && < 0.4
 ghc-options: [-Wall, -Wcompat]
 library:
   source-dirs: src

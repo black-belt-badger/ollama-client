@@ -97,6 +97,8 @@ library
     , tls >=2.1.8 && <2.7
     , unix >=2.7 && <2.9
     , unordered-containers ==0.2.*
+    , validity-containers >=0.3.0.0 && <0.6
+    , validity-text >=0.3.1.2 && <0.4
   default-language: Haskell2010
 
 test-suite client-spec
@@ -164,4 +166,6 @@ test-suite client-spec
     , tls >=2.1.8 && <2.7
     , unix >=2.7 && <2.9
     , unordered-containers ==0.2.*
+    , validity-containers >=0.3.0.0 && <0.6
+    , validity-text >=0.3.1.2 && <0.4
   default-language: Haskell2010
