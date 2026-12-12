@@ -73,12 +73,9 @@ constraints:
 ```
 
 For the locked development input, build the API archive with `cabal sdist`
-from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3).
+from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/9b4e5e97fd412a509f220952497641b76fb0780c).
 Match release candidates to their recorded revisions. A GitHub release
 with the same version can contain different source.
-The coordinated Client and Demo repin and archive rebuild are pending
-publication of the [API dependency update](https://github.com/black-belt-badger/ollama-api/issues/139)
-to GitHub.
 
 Client's Cabal metadata requires `crypton-x509 >= 1.11.1` and
 `crypton-x509-validation >= 1.11.0` for the certificate fixes.
