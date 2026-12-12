@@ -329,7 +329,12 @@ prepareHackageDocs raw output locks = do
         repaired = work </> filename
     createDirectory staging
     withStagedDocs raw staging $ \root _ -> repairHaddock root
-    callProcess "tar" ["--format=ustar", "-czf", repaired, "-C", staging, hackageRoot]
+    -- Staging and HTML repair create fresh timestamps and inherit local ownership.
+    callProcess "tar"
+      [ "--format=ustar", "--sort=name", "--mtime=@0"
+      , "--owner=0", "--group=0", "--numeric-owner", "--mode=u=rwX,go=rX"
+      , "-czf", repaired, "-C", staging, hackageRoot
+      ]
     createDirectory verification
     withStagedDocs repaired verification (checkHackageLinks apiRevision)
     createLink repaired (output </> filename)
