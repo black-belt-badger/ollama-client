@@ -2,21 +2,19 @@ snapshot: lts-24.67
 compiler: ghc-9.8.4
 require-stack-version: "== 3.11.1"
 extra-deps:
-  # Patched X.509 dependency set for HSEC-2026-0008.
-  - crypton-2.1.12
+  # X.509 fixes for HSEC-2026-0008, HSEC-2026-0016 and HSEC-2026-0019.
+  - crypton-2.3.0
   - crypton-asn1-encoding-0.10.0
   - crypton-asn1-parse-0.10.0
   - crypton-asn1-types-0.4.1
-  - crypton-pem-0.3.0
-  - crypton-x509-1.9.1
-  - crypton-x509-store-1.9.0
-  - crypton-x509-system-1.9.0
-  - crypton-x509-validation-1.9.1
+  - crypton-x509-1.11.1
+  - crypton-x509-store-1.10.2
+  - crypton-x509-system-1.10.2
+  - crypton-x509-validation-1.11.0
   - time-hourglass-0.3.0
-  - hpke-0.2.1
-  - mlkem-0.2.3.0
+  - hpke-0.4.0
   - ram-0.22.1
-  - tls-2.4.9
+  - tls-2.6.5
   - git: https://github.com/black-belt-badger/ollama-api.git
     commit: 1e2755f43fa4423fbbb06dc7eb7b3ae939d257b3
   - os-string-2.0.11
