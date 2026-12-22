@@ -6,7 +6,7 @@ import Control.Monad (forM_, unless, void, when)
 import qualified Data.ByteString as Bytes
 import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
-import Data.Bits (xor)
+import Data.Bits ((.&.), xor)
 import Data.List (isInfixOf)
 import SourceArchive (Archive, againstReference, againstSource, documentationTree, fileNames, stageArchive)
 import System.Directory
@@ -14,8 +14,9 @@ import System.Directory
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>), takeDirectory)
 import System.IO (IOMode (WriteMode), withBinaryFile)
+import System.Posix.Files (fileMode, getFileStatus, setFileCreationMask)
 import System.Posix.Temp (mkdtemp)
-import System.Process (CreateProcess (std_out), StdStream (UseHandle), proc, withCreateProcess, waitForProcess)
+import System.Process (CreateProcess (std_out), StdStream (UseHandle), callProcess, proc, withCreateProcess, waitForProcess)
 import Text.Printf (printf)
 
 archiveFixtures :: IO ()
@@ -96,7 +97,55 @@ archiveFixturesWith entryPoints = do
       writeTar candidate bytes
       reject label diagnostic
     budgetFixtures work (writeTar candidate) candidate
+    modeFixtures work writeTar candidate
     putStrLn "Archive fixtures passed"
+
+modeFixtures :: FilePath -> (FilePath -> Bytes.ByteString -> IO ()) -> FilePath -> IO ()
+modeFixtures work writeTar candidate = do
+  let destination = work </> "mode-stage"
+      reference = work </> "mode-reference.tar.gz"
+      script = Char8.pack "#!/bin/sh\nexit 0\n"
+      directory = tarHeader "package/" '5' 0
+      file = regular "package/script.sh" script
+      end = Bytes.replicate 1024 0
+      verify = [againstReference reference, againstSource work "package" ["script.sh"], documentationTree "package"]
+      permissions path = (.&. 0o7777) . fileMode <$> getFileStatus path
+      withFieldMode mode bytes =
+        let (header, payload) = Bytes.splitAt 512 bytes
+        in withChecksum (Bytes.take 100 header <> mode <> Bytes.drop 108 header) <> payload
+      modeField mode = Char8.pack (printf "%07o\0" (mode :: Int))
+      invalid =
+        [ ("unreadable file", directory <> withFieldMode (modeField 0) file, "file needs owner read")
+        , ("other-readable file", directory <> withFieldMode (modeField 0o044) file, "file needs owner read")
+        , ("unsearchable directory", withFieldMode (modeField 0o644) directory <> file, "directory needs owner read and search")
+        , ("unreadable directory", withFieldMode (modeField 0o111) directory <> file, "directory needs owner read and search")
+        , ("setuid file", directory <> withFieldMode (modeField 0o4755) file, "nonportable mode bits")
+        , ("setgid file", directory <> withFieldMode (modeField 0o2755) file, "nonportable mode bits")
+        , ("sticky directory", withFieldMode (modeField 0o1755) directory <> file, "nonportable mode bits")
+        , ("type bits in mode", directory <> withFieldMode (modeField 0o100644) file, "nonportable mode bits")
+        , ("blank mode", directory <> withFieldMode (Bytes.replicate 8 0) file, "Invalid TAR octal mode")
+        , ("base-256 mode", directory <> withFieldMode (Bytes.pack [128,0,0,0,0,0,1,164]) file, "Invalid TAR octal mode")
+        , ("non-octal mode", directory <> withFieldMode (Char8.pack "0000684\0") file, "Invalid TAR octal mode")
+        ]
+  Bytes.writeFile (work </> "script.sh") script
+  writeTar reference (directory <> file <> end)
+  bracket (setFileCreationMask 0o077) setFileCreationMask $ \_ ->
+    forM_ [(0o644, 0o644), (0o400, 0o644), (0o445, 0o644), (0o700, 0o755), (0o755, 0o755)] $ \(mode, stagedMode) -> do
+      writeTar candidate (withFieldMode (modeField 0o500) directory <> withFieldMode (modeField mode) file <> end)
+      forM_ verify $ \check -> do
+        stageVerified check candidate destination
+        let parent = destination </> "package"
+            path = parent </> "script.sh"
+        actualMode <- permissions path
+        parentMode <- permissions parent
+        unless (actualMode == stagedMode && parentMode == 0o700) (fail "Unexpected staged permissions")
+        when (stagedMode == 0o755) (callProcess path [])
+        removePathForcibly destination
+  forM_ invalid $ \(label, members, diagnostic) -> do
+    writeTar candidate (members <> end)
+    forM_ verify $ \check ->
+      rejectArchive (stageVerified check candidate destination) destination label diagnostic
+    rejectArchive (stageVerified (againstReference candidate) reference destination) destination label diagnostic
 
 budgetFixtures :: FilePath -> (Bytes.ByteString -> IO ()) -> FilePath -> IO ()
 budgetFixtures work writeTar candidate = do
@@ -184,7 +233,8 @@ tarHeader name kind size =
   withChecksum (Char8.pack (prefix ++ replicate 8 ' ' ++ suffix))
   where
     prefix = name ++ replicate (100 - length name) '\0'
-      ++ "0000644\0\&0000000\0\&0000000\0" ++ printf "%011o\0" size ++ "00000000000\0"
+      ++ (if kind == '5' then "0000755\0" else "0000644\0")
+      ++ "0000000\0\&0000000\0" ++ printf "%011o\0" size ++ "00000000000\0"
     suffix = [kind] ++ replicate 100 '\0' ++ "ustar\0\&00" ++ replicate 247 '\0'
 
 withChecksum :: Bytes.ByteString -> Bytes.ByteString

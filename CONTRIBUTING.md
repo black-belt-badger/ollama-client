@@ -125,6 +125,25 @@ slots. Each limit is inclusive. Resource refusals start with
 `Archive resource limit`. Inventory, type, content and malformed input
 checks have their own diagnostics.
 
+### Archive permissions and staging
+
+Cabal and Stack source distributions and the Hackage-format Haddock inputs
+use ordinary octal modes. The verifier accepts permission bits within octal
+`0777`. Regular files must include owner read (`0400`). Explicit directories
+must include owner read and search (`0500`). Setuid, setgid, sticky and any
+other bits outside `0777` are refused. The TAR mode field must contain octal
+digits followed by space or NUL padding. Blank fields, GNU base-256 modes
+and malformed octal are refused. Ignored uid, gid and modification-time
+fields still accept blank, GNU base-256 or valid octal encodings.
+
+Archive admission validates mode on each input, including a reference
+archive, before any candidate files are staged. Staging writes fresh files
+with mode `0644` or `0755` when the header includes owner execute (`0100`).
+Group and other execute bits alone do not request an executable staged
+file. New directories use the local creation mask. The staging process
+uses local ownership and timestamps. Source comparisons check inventory,
+type and bytes after permission validation.
+
 ## Reproduce a CI job
 
 CI on Ubuntu 24.04 runs six locked plans on the exact PR head and GitHub's

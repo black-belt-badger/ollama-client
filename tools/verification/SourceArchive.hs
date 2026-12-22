@@ -11,6 +11,7 @@ module SourceArchive
 
 import qualified Codec.Compression.Zlib.Internal as Zlib
 import Control.Monad (forM_, unless)
+import Data.Bits ((.&.))
 import qualified Data.ByteString as Bytes
 import qualified Data.ByteString.Char8 as Char8
 import Data.Char (digitToInt)
@@ -21,9 +22,9 @@ import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing, listDirectory)
 import System.FilePath.Posix ((</>), takeDirectory)
 import System.IO (IOMode (ReadMode), withBinaryFile)
-import System.Posix.Files (getSymbolicLinkStatus, isDirectory, isRegularFile)
+import System.Posix.Files (getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
 
-data Member = Directory | Regular Bytes.ByteString
+data Member = Directory | Regular Bool Bytes.ByteString
 
 newtype Archive = Archive (Map.Map FilePath Member)
 
@@ -35,7 +36,7 @@ againstReference reference candidate = do
   forM_ (Map.toList expected) $ \(name, wanted) ->
     case (wanted, Map.lookup name members) of
       (Directory, Just Directory) -> pure ()
-      (Regular contents, Just (Regular bytes)) -> do
+      (Regular _ contents, Just (Regular _ bytes)) -> do
         require (Bytes.length contents == Bytes.length bytes) ("Archive member size differs: " ++ name)
         require (contents == bytes) ("Archive contents differ: " ++ name)
       _ -> fail ("Archive member type differs: " ++ name)
@@ -52,7 +53,7 @@ againstSource root top paths candidate = do
   forM_ (Map.toList members) $ \(name, member) ->
     case member of
       Directory -> require (Set.member name directories) ("Unexpected archive directory: " ++ name)
-      Regular bytes -> do
+      Regular _ bytes -> do
         let source = root </> drop (length top + 1) name
         status <- getSymbolicLinkStatus source
         require (isRegularFile status) ("Expected regular source file: " ++ source)
@@ -72,7 +73,7 @@ documentationTree top candidate = do
   pure archive
 
 fileNames :: Archive -> [FilePath]
-fileNames (Archive members) = [name | (name, Regular _) <- Map.toList members]
+fileNames (Archive members) = [name | (name, Regular _ _) <- Map.toList members]
 
 -- The caller owns an empty staging directory. Write the validated bytes
 -- directly so compression, path resolution and metadata are interpreted once.
@@ -86,9 +87,10 @@ stageArchive destination (Archive members) = do
     let path = destination </> name
     case member of
       Directory -> createDirectoryIfMissing True path
-      Regular bytes -> do
+      Regular executable bytes -> do
         createDirectoryIfMissing True (takeDirectory path)
         Bytes.writeFile path bytes
+        setFileMode path (if executable then 0o755 else 0o644)
   pure (Map.keys members)
 
 checkInventory :: Set.Set FilePath -> Set.Set FilePath -> IO ()
@@ -141,7 +143,7 @@ readTar maxFiles = go maxFiles Map.empty
           forM_ (Map.keys members) $ \name ->
             forM_ (parents name) $ \parent ->
               case Map.lookup parent members of
-                Just (Regular _) -> Left ("Regular archive member is a parent path: " ++ parent)
+                Just (Regular _ _) -> Left ("Regular archive member is a parent path: " ++ parent)
                 _ -> Right ()
           pure (Archive members)
         else do
@@ -154,14 +156,15 @@ readTar maxFiles = go maxFiles Map.empty
           let checksum = Bytes.foldl' (\total byte -> total + fromIntegral byte) (8 * 32)
                 (field 0 148 <> Bytes.drop 156 header)
           ensure (claimed == checksum) "Invalid TAR header checksum"
-          forM_ [("mode", 100, 8), ("uid", 108, 8), ("gid", 116, 8),
-                 ("mtime", 136, 12)] $ \(label, offset, width) ->
+          forM_ [("uid", 108, 8), ("gid", 116, 8), ("mtime", 136, 12)] $ \(label, offset, width) ->
             validateMetadata label (field offset width)
           ensure (kind == 0 || kind == 48 || directory) ("Unexpected TAR member typeflag: " ++ show kind)
           ensure (directory || filesRemaining > 0)
             ("Archive resource limit: more than " ++ show maxFiles ++ " regular TAR files")
           name <- memberPath directory header
           ensure (Map.notMember name members) ("Duplicate archive path: " ++ name)
+          mode <- octal "mode" (field 100 8)
+          validateMode name directory mode
           size <- octal "member size" (field 124 12)
           ensure (size <= toInteger maxMemberBytes) "Archive resource limit: TAR member exceeds 16 MiB"
           ensure (not directory || size == 0) "TAR directory has data"
@@ -170,7 +173,7 @@ readTar maxFiles = go maxFiles Map.empty
               (contents, padding) = Bytes.splitAt (fromIntegral size) payload
           ensure (Bytes.length payload == padded) "Truncated TAR member payload"
           ensure (zero padding) "Nonzero TAR member padding"
-          let member = if directory then Directory else Regular contents
+          let member = if directory then Directory else Regular (mode .&. 0o100 /= 0) contents
               remainingFiles = if directory then filesRemaining else filesRemaining - 1
           go remainingFiles (Map.insert name member members) remaining
 
@@ -203,6 +206,13 @@ octal field bytes = do
   ensure (not (null digits) && not (null padding) && all (`elem` " \0") padding)
     ("Invalid TAR octal " ++ field)
   pure (List.foldl' (\n digit -> n * 8 + toInteger (digitToInt digit)) 0 digits)
+
+validateMode :: FilePath -> Bool -> Integer -> Either String ()
+validateMode name directory mode = do
+  ensure (mode <= 0o777) ("Invalid archive permissions: nonportable mode bits: " ++ name)
+  let required = if directory then 0o500 else 0o400
+      reason = if directory then "directory needs owner read and search: " else "file needs owner read: "
+  ensure (mode .&. required == required) ("Invalid archive permissions: " ++ reason ++ name)
 
 -- These header numbers are ignored when staging. Accept blank fields and
 -- GNU base-256 metadata, while validating the ordinary octal representation.
