@@ -53,6 +53,11 @@ extra-doc-files:
     examples/OllamaExamples.hs
     examples/StructuredOutput.hs
     examples/local-chat/Main.hs
+    examples/local-chat/README.md
+    examples/local-chat/package.yaml
+    examples/local-chat/ollama-client-quickstart.cabal
+    examples/local-chat/fixture/Main.hs
+    examples/local-chat/fixture/support/Loopback.hs
 
 source-repository head
   type: git
@@ -119,6 +124,7 @@ test-suite client-spec
       UploadSpec
       OllamaExamples
       StructuredOutput
+      Loopback
       Ollama.Native.Client
       Ollama.Native.Client.Config
       Ollama.Native.Client.Runtime
@@ -131,6 +137,7 @@ test-suite client-spec
   hs-source-dirs:
       test
       examples
+      examples/local-chat/fixture/support
       src
   ghc-options: -Wall -Wcompat -threaded
   build-tool-depends:

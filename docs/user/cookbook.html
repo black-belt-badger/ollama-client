@@ -8,42 +8,6 @@ pre{overflow:auto;padding:1rem;border:1px solid}th,td{padding:.25rem .5rem;text-
 </head><body><main>
 <h1 id="client-cookbook">Client cookbook</h1>
 <p>Start with the <a href="public-client-guide.html#run-chat-offline">Chat walkthrough</a>. The <a href="../../examples/OllamaExamples.hs">shared examples</a> use the same public request preparation and scoped execution.</p>
-<h2 id="test-a-downstream-streaming-caller-offline">Test a downstream streaming caller offline</h2>
-<p>The installed-package consumer in <code>packaging/consumer/Main.hs</code> runs the
-same streaming Chat recipe against three scripted HTTP responses. Configure
-a Client with the fixture&#39;s loopback origin and call <code>Examples.live</code> just
-as you would with a running Ollama server. The server checks the method,
-path and decoded JSON body before replying, so changing the prompt, model
-or streaming flag breaks the test even if the canned reply still fits.</p>
-<table>
-<thead>
-<tr>
-<th>Server reply</th>
-<th>What the caller observes</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>A terminal Chat record immediately</td>
-<td>Completion with the final message and zero progress callbacks</td>
-</tr>
-<tr>
-<td>HTTP 503</td>
-<td>A typed status failure and zero progress callbacks</td>
-</tr>
-<tr>
-<td>A progress record followed by a terminal record</td>
-<td>The callback sees the first text fragment, returns Stop, and the caller receives Stopped</td>
-</tr>
-</tbody>
-</table>
-<p>Run <code>./tools/verify-release</code> from the checkout to validate both source
-archives and exercise the consumer against the installed Cabal archive.
-The loopback fixture in <code>test/Fixture.hs</code>
-handles socket setup and HTTP framing. That setup is the cost of checking
-the actual wire request. For application-only tests of a verdict parser or
-a UI action, passing the Chat operation as an argument can be enough.
-These three transport-facing cases use the public Client directly.</p>
 <h2 id="decode-structured-output">Decode structured output</h2>
 <p>Use <code>runStructuredChat</code> or <code>runStructuredGenerate</code> for a single reply.
 The result type selects a <code>HasCodec</code> instance. Client derives a JSON Schema
@@ -117,8 +81,8 @@ JSON escaping. Scalar and array results use the same decoder.</p>
 <code>runSingle</code> call, including interpreting the HTTP envelope and releasing
 the response. Schema preparation and generated-content decoding run outside
 that budget. The body byte limit still applies to the whole HTTP response.</p>
-<p>Run the recipe with the same setup as the
-<a href="public-client-guide.html#run-chat-offline">offline Chat walkthrough</a>.</p>
+<p>The following contributor checks execute the structured recipe against a
+loopback fixture. From a Client Git checkout with its locked Stack toolchain:</p>
 <pre><code class="language-bash">(
   set -e
   for option in ${!HSPEC_@}; do unset &quot;$option&quot;; done
@@ -129,7 +93,10 @@ that budget. The body byte limit still applies to the whole HTTP response.</p>
     --match &#39;structured output recipe&#39;
 )
 </code></pre>
-<p>With the paired archives and the Cabal setup from that walkthrough, run:</p>
+<p>For a Cabal source archive check, run from the unpacked Client archive.
+Use the API archive and constraint from
+<a href="public-client-guide.html#select-packages">package selection</a>, with
+<code>packages: . ollama-api-0.1.3.0.tar.gz</code> in the Client source directory.</p>
 <pre><code class="language-bash">(
   for option in ${!HSPEC_@}; do unset &quot;$option&quot;; done
   cabal test ollama-client:test:client-spec --enable-tests --test-show-details=direct \
@@ -179,9 +146,46 @@ show both ways to consume the terminal record.</p>
 <p>For text, append <code>chatContent part</code> for each progress record
 and <code>chatContent (finalMessage final)</code> for the terminal record. The
 terminal record can carry a final delta. Progress callbacks run
-sequentially. <code>Stop</code> skips further reads and callbacks. The server may
-continue processing after the client releases the response.</p>
+sequentially in the calling thread, one record at a time. Client owns the
+response through the callbacks and releases it before returning.
+<code>Stop</code> discards buffered data and skips further reads and callbacks.
+Keep text delivered before an early stop or failure marked as partial.
+The server may continue processing after Client releases the response.</p>
 <p>Next, <a href="#handle-typed-failures">handle typed failures</a>.</p>
+<h2 id="test-a-downstream-streaming-caller-offline">Test a downstream streaming caller offline</h2>
+<p>Run the fixture from the <a href="public-client-guide.html#run-chat-offline">offline Chat walkthrough</a>.
+The <a href="../../examples/local-chat/fixture/Main.hs">fixture source</a> checks
+the wire request and the executable&#39;s output and exit status.</p>
+<table>
+<thead>
+<tr>
+<th>Server reply and callback decision</th>
+<th>Output and outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Single HTTP 200 success</td>
+<td><code>Hello!</code></td>
+</tr>
+<tr>
+<td>Single HTTP 503</td>
+<td><code>UnexpectedStatus 503 (ReceivedStatus 503)</code> with a failing exit status.</td>
+</tr>
+<tr>
+<td>Stream delivers <code>Hel</code>, then a terminal record carrying <code>lo!</code>. Callback returns <code>Continue</code>.</td>
+<td><code>Hello!</code> from the progress and terminal text.</td>
+</tr>
+<tr>
+<td>The same stream with a callback that returns <code>Stop</code>.</td>
+<td><code>Hel</code> then <code>Stopped</code>.</td>
+</tr>
+<tr>
+<td>Stream delivers <code>Hel</code> then EOF. Callback returns <code>Continue</code>.</td>
+<td><code>Hel</code> then <code>IncompleteStream (ReceivedStatus 200)</code> with a failing exit status.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="handle-typed-failures">Handle typed failures</h2>
 <p>Match the executor&#39;s <code>Either ClientError a</code>. The
 <a href="../../examples/OllamaExamples.hs"><code>explainFailure</code> example</a> matches
@@ -197,6 +201,14 @@ conclusive response. Check whether replay is safe before retrying.</li>
 decoding. <code>KnownSuccess</code> and <code>KnownUpload</code> can preserve a confirmed
 result when a callback or cleanup later fails.</li>
 </ul>
+<p><code>UnexpectedStatus</code> reports a status outside the prepared response rules.
+Client leaves that response body unread. For the fixture&#39;s Chat 503,
+surface the status and decide at the application boundary whether to retry.
+For <code>IncompleteStream</code> after 200, preserve any already displayed text as
+partial and report the failure. Status 200 records what arrived in the
+headers. Completion requires the terminal record.
+<code>additionalCleanupFailure</code> reports the first secondary release
+failure if the invocation already has a primary failure.</p>
 <p><code>ClientError</code> contains redacted classifications. The application owns any
 output or effects already produced by callbacks. Configuration validation
 returns <code>ConfigError</code>. A failure to open the client scope can raise
@@ -205,7 +217,14 @@ after cleanup.</p>
 <h2 id="upload-a-blob">Upload a blob</h2>
 <p>Use <code>runUpload</code> with a prepared blob digest and <code>Bytes</code> or <code>Snapshot</code>.
 The <a href="../../examples/OllamaExamples.hs">upload recipes</a> show both sources.
-The Client verifies SHA-256 before dispatch. It stages a file through one
-private open object on POSIX and unlinks it before copying.</p>
+Use <code>Bytes</code> for data in memory and <code>Snapshot</code> for a regular file. Client
+opens the source once, copies and hashes it into a private, unlinked POSIX
+staging file, then sends the verified snapshot. Keep the source stable while
+it is being copied. Byte and staging caps apply before dispatch. A digest
+mismatch yields <code>DigestMismatch</code> with <code>Unsent</code>.</p>
+<p>The invocation owns the snapshot and the response through cleanup.
+A <code>KnownUpload BlobCreated</code> outcome still identifies a created blob
+if response release later fails. Check the disposition before deciding
+whether to repeat an upload.</p>
 
 </main></body></html>

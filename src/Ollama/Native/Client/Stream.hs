@@ -27,6 +27,8 @@ runStream client operation onPart =
 
 -- | Handle the complete terminal value at most once in the calling thread.
 -- Progress handlers run sequentially. Returning 'Stop' discards buffered data.
+-- EOF before a terminal record after 'Continue' is 'IncompleteStream'.
+-- Both 'Completed' and 'Stopped' require successful response release.
 runStreamWithTerminal :: Client -> API.PreparedStream p f -> (p -> IO StreamControl)
   -> (f -> IO r) -> IO (Either ClientError (StreamResult r))
 runStreamWithTerminal client operation onPart onFinal =

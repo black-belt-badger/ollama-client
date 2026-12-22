@@ -9,6 +9,7 @@ import System.Directory
 import System.Environment (getArgs, getEnv, getEnvironment, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>), normalise, takeDirectory, takeExtension)
+import System.IO (hPutStr, stderr)
 import System.Posix.Temp (mkdtemp)
 import System.Process (callProcess, readProcess, readProcessWithExitCode)
 
@@ -104,7 +105,9 @@ verifyRelease args = do
   snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
   let required = releaseFiles ++ ["ollama-client.cabal", "packaging/consumer/Main.hs", "test/Fixture.hs",
                                   "examples/OllamaExamples.hs", "examples/StructuredOutput.hs",
-                                  "examples/local-chat/Main.hs"]
+                                  "examples/local-chat/Main.hs", "examples/local-chat/README.md",
+                                  "examples/local-chat/package.yaml", "examples/local-chat/ollama-client-quickstart.cabal",
+                                  "examples/local-chat/fixture/Main.hs", "examples/local-chat/fixture/support/Loopback.hs"]
   forM_ required $ \file -> unless (file `elem` files) (fail ("Source inventory lacks " ++ file))
   let package = "ollama-client-0.1.0.0"
       staged archiveDir = archiveDir </> "staged"
@@ -209,6 +212,10 @@ verifyManifest candidate = do
   forM_ ["src", "test", "docs", "examples", "packaging/consumer"] (\dir -> copyTree dir (scratch </> dir))
   withCurrentDirectory scratch $ callProcess hpack ["--force"]
   callProcess "diff" ["-u", "ollama-client.cabal", scratch </> "ollama-client.cabal"]
+  let quickstart = "examples/local-chat"
+  withCurrentDirectory (scratch </> quickstart) $ callProcess hpack ["--force"]
+  let appManifest = quickstart </> "ollama-client-quickstart.cabal"
+  callProcess "diff" ["-u", appManifest, scratch </> appManifest]
 
 verifyInventory :: [String] -> String -> IO ()
 verifyInventory stackArgs apiUnit = do
@@ -250,18 +257,18 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDo
       -- The pinned API is registered in the locked snapshot. The checkout
       -- Client lives in a separate package DB that is invisible here.
       databases = [snapshotDB, installed]
+      setup command options = callProcess "runghc"
+        (["-package-env=-", "Setup.hs", command, "--builddir=dist-archive"] ++ options)
+      configure = ["--ghc-options=" ++ unwords warnings,
+                   "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
+                   "--dependency=ollama-api=" ++ apiUnit,
+                   "--package-db=clear", "--package-db=global"]
+        ++ map ("--package-db=" ++) databases
   callProcess "ghc-pkg" ["init", installed]
   withCurrentDirectory source $ do
     manifest <- readFile "ollama-client.cabal"
     unless (all (not . ("executable " `isPrefixOf`)) (lines manifest)) (fail "archive defines an executable")
     writeFile "Setup.hs" "import Distribution.Simple (defaultMain)\nmain :: IO ()\nmain = defaultMain\n"
-    let setup command options = callProcess "runghc"
-          (["-package-env=-", "Setup.hs", command, "--builddir=dist-archive"] ++ options)
-        configure = ["--ghc-options=" ++ unwords warnings,
-                     "--extra-prog-path=" ++ snapshotBin, "--prefix=" ++ prefix,
-                     "--dependency=ollama-api=" ++ apiUnit,
-                     "--package-db=clear", "--package-db=global"]
-          ++ map ("--package-db=" ++) databases
     setup "configure" (["--enable-tests", "--htmldir=" ++ html] ++ configure)
     setup "build" []
     setup "test" ("--show-details=always" : map ("--test-option=" ++) hspecOptions)
@@ -299,10 +306,9 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDo
   withCurrentDirectory consumer $ do
     callProcess "ghc" (warnings ++ ["-threaded"] ++ ghcPackages
       ["base", "aeson", "autodocodec", "bytestring", "text", "async", "cryptohash-sha256", "network", "temporary"]
-      ++ ghcUnits ++ ["-i.", "-iexamples", "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
+      ++ ghcUnits ++ ["-i.", "-iexamples", "-iexamples/local-chat/fixture/support",
+                      "--make", "Main.hs", "-outputdir", "objects", "-o", "consume"])
     callProcess "./consume" []
-    callProcess "ghc" (warnings ++ ghcPackages ["base", "bytestring", "text"] ++ ghcUnits
-      ++ ["-iexamples", "--make", "examples/local-chat/Main.hs", "-outputdir", "live-objects", "-o", "local-chat"])
     forM_ hidden $ \modName -> do
       let probe = modName ++ ".hs"
       writeFile probe ("module Probe where\nimport " ++ modName ++ " ()\n")
@@ -312,6 +318,18 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDo
       unless (code /= ExitSuccess && all (`isInfixOf` err) ["hidden module", modName]) $
         fail ("Expected an installed hidden-module diagnostic for " ++ modName ++ "\n" ++ out ++ err)
     putStrLn ("Verified " ++ show (length hidden) ++ " hidden imports for " ++ package)
+  let quickstart = consumer </> "examples/local-chat"
+  copyFile (source </> "Setup.hs") (quickstart </> "Setup.hs")
+  withCurrentDirectory quickstart $ do
+    setup "configure" (configure ++ ["--dependency=ollama-client=" ++ clientUnit])
+    setup "build" []
+    let appBinary name = "dist-archive/build" </> name </> name
+    (status, out, err) <- readProcessWithExitCode
+      (appBinary "ollama-chat-fixture") [appBinary "ollama-chat"] ""
+    writeFile (archiveDir </> "quickstart.log") (out ++ err)
+    putStr out
+    hPutStr stderr err
+    unless (status == ExitSuccess) (fail "Installed Cabal quickstart fixture failed")
   putStrLn ("Verified and installed " ++ source)
 
 copyTree :: FilePath -> FilePath -> IO ()

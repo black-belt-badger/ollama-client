@@ -27,9 +27,13 @@ import System.Posix.Temp (mkdtemp)
 import System.Posix.Types (Fd)
 
 -- | Supply immutable bytes or a file to copy and verify before dispatch.
-data UploadSource = Bytes ByteString | Snapshot FilePath
+data UploadSource
+  = Bytes ByteString   -- ^ Hash and send these bytes.
+  | Snapshot FilePath  -- ^ Copy from one opened regular file into private staging.
 
 -- | Verify the prepared digest and send the verified content in one attempt.
+-- Staging and digest failures occur before dispatch. A response release
+-- failure can retain the observed disposition in 'KnownUpload'.
 runUpload :: Client -> API.PreparedUpload a -> UploadSource -> IO (Either ClientError a)
 runUpload client operation source = runInvocation client $ \resources invocation -> do
   let (head', digest) = API.uploadRequest operation

@@ -5,7 +5,7 @@ package prepares requests and decodes replies. This library supplies scoped
 HTTP and TLS, credential routing, streamed callbacks and verified blob uploads.
 
 - [User manual](docs/user/README.md)
-- [Run Chat offline](docs/user/public-client-guide.md#run-chat-offline) from a checkout or source archive.
+- [Run Chat offline](docs/user/public-client-guide.md#run-chat-offline) with the [complete Cabal app](examples/local-chat/README.md).
 - [Configure a live server](docs/user/public-client-guide.md#configure-a-live-server), [stream an answer](docs/user/cookbook.md#stream-an-answer) and [handle typed failures](docs/user/cookbook.md#handle-typed-failures).
 - [Documentation index](docs/README.md) and [contributor workflow](CONTRIBUTING.md).
 

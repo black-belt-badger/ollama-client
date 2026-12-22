@@ -94,6 +94,11 @@ examples = "examples/OllamaExamples.hs"
 liveExample = "examples/local-chat/Main.hs"
 structuredExample = "examples/StructuredOutput.hs"
 
+appReadme, appManifest, appFixture :: FilePath
+appReadme = "examples/local-chat/README.md"
+appManifest = "examples/local-chat/ollama-client-quickstart.cabal"
+appFixture = "examples/local-chat/fixture/Main.hs"
+
 guidePages :: [FilePath]
 guidePages = [manual, guide, cookbook]
 
@@ -142,18 +147,22 @@ visitGuides output root = forM_ guidePages $ \page -> do
     addNavigation ids tag = (ids, tag)
 
 exampleFiles :: [FilePath]
-exampleFiles = [examples, liveExample, structuredExample]
+exampleFiles = [examples, liveExample, structuredExample, appReadme, appManifest, appFixture]
 
 readerLinks :: [(FilePath, [String])]
 readerLinks =
   [ (manual, ["public-client-guide.md#run-chat-offline", "public-client-guide.md#configure-a-live-server",
+              "public-client-guide.md#choose-an-executor", "public-client-guide.md#choose-origins-and-credentials",
+              "public-client-guide.md#manage-client-scope", "public-client-guide.md#set-deadlines-and-cancel",
               "cookbook.md#stream-an-answer", "cookbook.md#handle-typed-failures",
-              "cookbook.md#decode-structured-output", "../../" ++ examples])
+              "cookbook.md#decode-structured-output", "cookbook.md#upload-a-blob",
+              "../../" ++ examples, "../../" ++ appReadme])
   , (guide, ["README.md", "cookbook.md", "#configure-a-live-server", "#select-packages",
              "cookbook.md#stream-an-answer", "cookbook.md#handle-typed-failures",
-             "../../" ++ examples, "../../" ++ liveExample])
+             "cookbook.md#test-a-downstream-streaming-caller-offline",
+             "../../" ++ examples, "../../" ++ liveExample, "../../" ++ appReadme, "../../" ++ appManifest])
   , (cookbook, ["public-client-guide.md#run-chat-offline", "#handle-typed-failures",
-                "../../" ++ examples, "../../" ++ structuredExample])
+                "../../" ++ examples, "../../" ++ structuredExample, "../../" ++ appFixture])
   ]
 
 checkDocs :: FilePath -> [FilePath] -> IO ()
@@ -248,6 +257,13 @@ checkHaddockReader root = do
   forM_ haddockLinks $ \link ->
     require (link `elem` hrefs) ("Missing rendered reader link: " ++ link)
   checkTargets root haddockPage haddockLinks
+  forM_ readerLinks $ \(page, required) -> do
+    let rendered = renderedGuide page
+    links <- htmlTargets <$> readUtf8 (root </> rendered)
+    forM_ (map renderedLink required) $ \link ->
+      require (link `elem` links) ("Missing rendered reader link in " ++ rendered ++ ": " ++ link)
+    checkTargets root rendered links
+  checkLinks root appReadme
   forM_ haddockSymbols $ \symbol -> do
     let names = [prefix ++ namespace ++ symbol
                 | prefix <- ["", haddockPage], namespace <- ["#v:", "#t:"]]
@@ -260,8 +276,10 @@ haddockLinks :: [String]
 haddockLinks =
   [ renderedGuide manual, renderedGuide guide ++ "#run-chat-offline"
   , renderedGuide guide ++ "#select-packages", renderedGuide guide ++ "#configure-a-live-server"
+  , renderedGuide guide ++ "#choose-origins-and-credentials", renderedGuide guide ++ "#set-deadlines-and-cancel"
   , renderedGuide cookbook ++ "#stream-an-answer", renderedGuide cookbook ++ "#handle-typed-failures"
-  , renderedGuide cookbook ++ "#decode-structured-output", examples, liveExample
+  , renderedGuide cookbook ++ "#decode-structured-output", renderedGuide cookbook ++ "#upload-a-blob"
+  , examples, liveExample, appReadme
   ]
 
 apiRepository :: String
@@ -305,7 +323,7 @@ checkGuideApiRevision root pin = do
 haddockSymbols :: [String]
 haddockSymbols =
   [ "withClient", "runSingle", "setServer", "runStream", "runStreamWithTerminal", "ClientError"
-  , "runStructuredChat", "runStructuredGenerate", "StructuredOutputError"
+  , "runStructuredChat", "runStructuredGenerate", "StructuredOutputError", "runUpload", "UploadSource"
   ]
 
 -- Cabal's Hackage layout includes the highlighted source for hidden modules.
@@ -502,6 +520,9 @@ renderedFixtures checker root = do
   removeFile (root </> examples)
   reject "Broken documentation link"
   copyFile examples (root </> examples)
+  removeFile (root </> appManifest)
+  reject "Broken documentation link"
+  copyFile appManifest (root </> appManifest)
   hackageFixtures checker root (anchors (haddockLinks ++ map ("#v:" ++) haddockSymbols))
 
 hackageFixtures :: FilePath -> FilePath -> String -> IO ()

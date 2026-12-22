@@ -55,8 +55,9 @@ integrity, the Cabal inventory and checkout file bytes. The Cabal inventory
 and archive commands ignore parent Cabal projects. The verifier checks links
 in both extracted archives and configures the Cabal extraction once to test,
 generate Haddock, copy and register the library. It compiles and runs the
-independent example consumer with the locked API, compiles the live recipe,
-and exercises negative probes for installed hidden modules.
+independent example consumer with the locked API and exercises negative
+probes for installed hidden modules. It also builds the downstream Cabal Chat
+app and checks its loopback transcript against the installed package.
 
 The default GHC run also generates Hackage-format Haddock from the Cabal source
 extraction. It repairs generated instance links in a validated staging tree,
@@ -73,12 +74,13 @@ Use `./tools/verify-release --archive-fixtures` to run the archive regression
 cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories
 when changing the shared archive code.
 
-Edit the appropriate `package.yaml` and regenerate both descriptors with
+Edit the appropriate `package.yaml` and regenerate its descriptor with
 Hpack 0.39.6 as needed.
 
 ```sh
 hpack --force
 hpack --force tools
+hpack --force examples/local-chat
 ```
 
 When changing the API revision, update all six library plans and their locks.
@@ -139,6 +141,11 @@ under `cabal/`. In that directory, open `install/haddock/index.html` and follow 
 module to the shipped guides and examples. Run `consumer/consume` there to
 exercise the installed examples. Use the [archive Chat quickstart](docs/user/public-client-guide.md#run-chat-offline)
 with the matching API archive to replay the reader command.
+The installed quickstart build and fixture executable are under
+`cabal/consumer/examples/local-chat/dist-archive/build/`. Its checked
+offline transcript is in `cabal/quickstart.log`. Use the
+[live command](docs/user/public-client-guide.md#configure-a-live-server)
+with an installed Chat model to collect separate live evidence.
 
 Record the tested revisions, commands, results, remaining gaps and archive
 SHA-256 digests in the PR. Compare the candidate digest before citing the
