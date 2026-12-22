@@ -3,7 +3,7 @@ module Main (main) where
 import CheckDocs (checkDocs, checkGuides, checkHaddock, checkHackageDocs, checkLinks, docFixtures,
                   prepareHackageDocs, renderGuides)
 import Control.Exception (onException)
-import SourceArchive (againstSource, stageArchive)
+import SourceArchive (againstSource, snapshotArchive, stageArchive)
 import SourceArchiveFixtures (archiveFixtures)
 import System.Directory (createDirectory, removePathForcibly)
 import System.Environment (getArgs, getExecutablePath)
@@ -14,6 +14,7 @@ main = do
   args <- getArgs
   case args of
     ["archive-fixtures"] -> archiveFixtures
+    ["snapshot-archive", input, destination] -> snapshotArchive input destination
     ["doc-fixtures"] -> getExecutablePath >>= docFixtures
     ["render-guides", root] -> renderGuides root
     ["check-guides", root] -> checkGuides root
@@ -30,4 +31,4 @@ main = do
       pure ()
     _ -> die ("Usage: check-package archive ROOT PACKAGE INVENTORY ARCHIVE STAGING | docs ROOT INVENTORY"
       ++ " | haddock ROOT | prepare-hackage-docs ARCHIVE OUTPUT LOCK... | check-hackage-docs ARCHIVE LOCK..."
-      ++ " | archive-fixtures | doc-fixtures | render-guides ROOT | check-guides ROOT")
+      ++ " | snapshot-archive INPUT DESTINATION | archive-fixtures | doc-fixtures | render-guides ROOT | check-guides ROOT")
