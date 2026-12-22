@@ -17,7 +17,8 @@ data ServerOrigin = ServerOrigin !Bool !ByteString !Int
   deriving (Eq)
 
 -- | IO to obtain a bearer token. Called once per request that selects this
--- source. Return 'Nothing' if the token is unavailable.
+-- source, within the overall invocation deadline. Return 'Nothing' if the
+-- token is unavailable.
 newtype BearerSource = BearerSource (IO (Maybe ByteString))
 
 -- | Permission to invoke prepared operations that use the configured server account.
@@ -111,6 +112,8 @@ mkServerOrigin input
     parsePort _ _ = Nothing
 
 -- | Replace origin, access credentials and account permission together.
+-- The configured-server bearer requires HTTPS. The account policy applies
+-- to operations prepared for the signed-in server account.
 setServer :: ServerOrigin -> Maybe BearerSource -> AccountPolicy -> ClientConfig
   -> Either ConfigError ClientConfig
 setServer origin@(ServerOrigin secure _ _) bearer policy cfg

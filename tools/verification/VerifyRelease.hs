@@ -323,9 +323,9 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDo
   withCurrentDirectory quickstart $ do
     setup "configure" (configure ++ ["--dependency=ollama-client=" ++ clientUnit])
     setup "build" []
-    let executable name = "dist-archive/build" </> name </> name
+    let appBinary name = "dist-archive/build" </> name </> name
     (status, out, err) <- readProcessWithExitCode
-      (executable "ollama-chat-fixture") [executable "ollama-chat"] ""
+      (appBinary "ollama-chat-fixture") [appBinary "ollama-chat"] ""
     writeFile (archiveDir </> "quickstart.log") (out ++ err)
     putStr out
     hPutStr stderr err

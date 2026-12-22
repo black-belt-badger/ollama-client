@@ -1,57 +1,32 @@
-# Prepare and execute a native request
+# Execute a native Ollama request
 
 [User manual](README.md) · [Cookbook](cookbook.md)
 
 ## Run Chat offline
 
-Run the Chat recipe against a loopback HTTP fixture. You need a build
-toolchain and its dependencies. The example uses its own loopback port and
-needs no Ollama process, downloaded model or credentials.
+Build and run the [complete Cabal application](../../examples/local-chat/README.md)
+with the matching [packages](#select-packages). Use GHC and cabal-install.
+The default Linux plan uses GHC 9.10.3 and the archive walkthrough uses
+cabal-install 3.16.1.0. Cabal may need a package index and downloads on the
+first build. The fixture itself needs only loopback sockets.
 
-From the root of a Git checkout, use the locked default plan with
-GHC 9.10.3, Stack 3.11.1 and Hpack 0.39.6 on your path. The first run may
-download build dependencies. These commands use Bash and clear inherited
-Hspec settings for the recipe.
+From the copied application directory, after selecting the packages:
 
-```bash
-(
-  set -e
-  for option in ${!HSPEC_@}; do unset "$option"; done
-  plan=(--stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write)
-  stack "${plan[@]}" build ollama-client:test:client-spec --test --no-run-tests --no-copy-bins
-  dist=$(stack "${plan[@]}" path --dist-dir)
-  "$dist/build/client-spec/client-spec" --ignore-dot-hspec --fail-on=empty \
-    --match 'Chat recipe from the guide'
-)
+```sh
+cabal build exe:ollama-chat exe:ollama-chat-fixture
+"$(cabal list-bin exe:ollama-chat-fixture)" "$(cabal list-bin exe:ollama-chat)"
 ```
 
-From the root of an unpacked Client source archive, use Cabal. The
-archive quickstart was tested on Linux with GHC 9.10.3 and cabal-install
-3.16.1.0. Build the matching API archive from the revision under
-[Select packages](#select-packages) and put it in the parent directory.
-Create the `cabal.project` shown there in the unpacked Client directory.
-Change its `packages:` line to
-`packages: . ../ollama-api-0.1.3.0.tar.gz`. Then run:
+The first line of the transcript is `Hello!`. The fixture then exercises
+HTTP 503, normal stream completion, intentional stop, and a stream that
+ends after `Hel` with `IncompleteStream (ReceivedStatus 200)`.
+[See the complete transcript](cookbook.md#test-a-downstream-streaming-caller-offline).
 
-```bash
-(
-  for option in ${!HSPEC_@}; do unset "$option"; done
-  cabal test ollama-client:test:client-spec --enable-tests --test-show-details=direct \
-    --test-options='--ignore-dot-hspec --fail-on=empty --match "Chat recipe from the guide"'
-)
-```
-
-Both commands report `1 example, 0 failures`. The test calls `ask` from the
-[shared examples](../../examples/OllamaExamples.hs) and checks
-`Right "Hello!"`. It also checks the typed failure when the fixture sends an
-unexpected status. The same `ask` recipe runs against the installed library
-in the archive checks.
-
-In `ask`, `chatInput` builds the model, prompt and options.
-`prepareChat ConfiguredServer` then pairs the request and its response
-rules in the pure `ollama-api` library. Inside a `withClient` scope,
-`runSingle` sends that prepared request and decodes the status-selected
-reply. The recipe returns the text from the reply's final message.
+In [Main.hs](../../examples/local-chat/Main.hs), `chatInput` builds the
+model, prompt and options. `prepareChat ConfiguredServer` pairs the
+request and its response rules in the pure `ollama-api` library.
+`runSingle` sends the prepared request inside `withClient`. The app takes
+the reply text from the final message and writes it with `Data.Text.IO.putStrLn`.
 
 Next, [configure a live server](#configure-a-live-server),
 [stream an answer](cookbook.md#stream-an-answer) or
@@ -59,72 +34,121 @@ Next, [configure a live server](#configure-a-live-server),
 
 ## Select packages
 
-Declare both `ollama-api` and `ollama-client` in your application's
-`build-depends` when you import the prepared contracts and their executor.
-Client `0.1.0.0` requires `ollama-api >= 0.1.3.0 && < 0.2`. For a local rehearsal before the
-[coordinated first release](https://github.com/black-belt-badger/ollama-api/issues/25),
-place both matching archives beside your application's Cabal file and add
-this `cabal.project`:
+The [application manifest](../../examples/local-chat/ollama-client-quickstart.cabal)
+declares `base`, `text`, `ollama-api` and `ollama-client` for the Chat
+executable. The fixture executable declares its own dependencies.
+Use both libraries as direct dependencies when importing the request
+contracts and their executor. This Client requires `ollama-api >= 0.1.3.0 && < 0.2`.
+
+**From candidate archives.** Unpack the Client source archive and copy
+its entire `examples/local-chat` directory into a fresh downstream workspace.
+Put the two matching source archives beside the application Cabal file.
+Create `cabal.project` in the same directory.
 
 ```cabal
 packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
-constraints:
-  text-iso8601 >= 0.1.1.2
+constraints: text-iso8601 >= 0.1.1.2
 ```
 
-For the locked development input, build the API archive with `cabal sdist`
-from [the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/9b4e5e97fd412a509f220952497641b76fb0780c).
-Match release candidates to their recorded revisions. A GitHub release
-with the same version can contain different source.
+**From Git checkouts.** Run `cabal sdist --ignore-project` separately
+from the Client checkout and from
+[the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/9b4e5e97fd412a509f220952497641b76fb0780c).
+Use those archives in the preceding setup. Record the source revision of
+each archive you test because the same package version can appear in
+different development snapshots.
 
-Client's Cabal metadata requires `crypton-x509 >= 1.11.1` and
-`crypton-x509-validation >= 1.11.0` for the certificate fixes.
-[HSEC-2026-0008](https://haskell.github.io/security-advisories/advisory/HSEC-2026-0008.html) ·
-[HSEC-2026-0016](https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0016.md) ·
-[HSEC-2026-0019](https://github.com/haskell/security-advisories/blob/main/advisories/published/2026/HSEC-2026-0019.md)
+**After publication.** When both matching versions are available from
+your Cabal package index, use `packages: .` in the downstream project
+and let Cabal resolve the manifest against that index.
+
+## Choose an executor
+
+| API preparation | Client execution | Caller receives |
+| --- | --- | --- |
+| `PreparedSingle` | `runSingle` | The decoded result for the selected HTTP status. |
+| `PreparedStream` | `runStream` or `runStreamWithTerminal` | Sequential progress callbacks and completion, stop, or a typed failure. |
+| `PreparedUpload` | `runUpload` | The decoded upload disposition after digest verification and dispatch. |
+
+Use the [cookbook](cookbook.md) for generated structured content and the
+lifetime of streams and uploads.
 
 ## Configure a live server
 
-Choose a model already available on your server. To reuse `askLocal`,
-copy [`OllamaExamples.hs`](../../examples/OllamaExamples.hs) into your
-application's source directory and list `OllamaExamples` in its
-`other-modules`. The whole module also imports `bytestring` and `text`.
-Copy the example [`Main.hs`](../../examples/local-chat/Main.hs) to the same
-source directory and set the executable's `main-is: Main.hs`. Its
-`build-depends` includes `base`, `bytestring`, `text`, `ollama-api` and
-`ollama-client`. Replace `your-local-model` with the name you chose and
-run the executable from your application project with `cabal run`.
+Run Ollama locally and use `ollama list` to choose an installed Chat model.
+Use the exact model name as the argument. For example, with `qwen3:0.6b`
+installed:
 
-`askLocal` opens a client with `localConfig` and calls `ask` inside the
-scope. The default origin is `http://127.0.0.1:11434`. For another origin,
-validate it with `mkServerOrigin` and pass it to `setServer` before
-`withClient`. The origin must use HTTPS or numeric loopback HTTP
-(`127.0.0.1` or `[::1]`). Bearer credentials require HTTPS. The Client
-uses system certificate trust and verifies hostnames.
+```sh
+cabal run exe:ollama-chat -- chat qwen3:0.6b
+```
 
-`setServer` takes the origin, an optional configured-server bearer source
-and the server-account policy. Keep `DenyServerAccount` unless the
-application explicitly permits using that server's signed-in account.
-The policy gates operations declared by the API to require
-`SignedInServerAccount`. `ConfiguredServer` selects the HTTP origin.
-That origin can forward explicit Cloud model references and execute
-remote-backed Chat and Generate models. The configured-server account
-policy has no control over such forwarding. The `customServer` example
-demonstrates the account opt-in. For direct
-authenticated requests prepared for `OllamaCloud`, use `setCloudBearer`
-with a caller-supplied `BearerSource` as in `authorizedCloud`. This
-credential is for `https://ollama.com`; the public catalog example
-`publicCatalog` skips credential lookup.
+The same `ask` function sends `Say hello` to the live server and to
+the single-response fixture. Expect plain model-dependent text, for
+example `Hello! How can I help you today?`. The default origin
+`http://127.0.0.1:11434` needs no credentials. For another server,
+pass its origin after the model. The quickstart uses an unauthenticated
+configured server. See [origins and credentials](#choose-origins-and-credentials)
+to configure authentication in your own application.
 
-`withClient` admits calls up to its configured concurrency limit and waits
-for admitted calls on exit. Escaped handles return `ClientClosed` from
-admission. The Client sends at most one HTTP request per invocation. A
-configured server controls its own downstream requests. To change limits, update
-`defaultLimits` and validate the record with `setLimits` as in
-`longerStartup`. Defaults are 32 concurrent calls, 30 minutes per
-admitted call, 120 seconds through headers and 120 seconds per idle body
-read. The [structured-output helpers](cookbook.md#decode-structured-output)
-derive their schema before admission and decode generated text after release.
-Accepted single bodies are limited to 32 MiB and stream records to
-8 MiB. Uploads and aggregate staging are limited independently to 1 GiB
-and 2 GiB.
+## Choose origins and credentials
+
+`mkServerOrigin` validates an HTTPS origin or numeric loopback HTTP
+(`127.0.0.1` or `[::1]`). Supply a scheme and authority, with an optional
+port and trailing slash. Paths, user info, queries and fragments are
+invalid. With HTTPS, Client uses the system trust store and checks the
+server hostname.
+
+| Prepared destination and identity | Origin | Credentials |
+| --- | --- | --- |
+| `ConfiguredServer` / `ConfiguredByExecutor` | Origin from `setServer` | Optional configured-server bearer. |
+| `ConfiguredServer` / `SignedInServerAccount` | Origin from `setServer` | Requires `AllowServerAccount`. The optional server bearer controls access to the configured endpoint. |
+| `OllamaCloud` / `PublicCloudCatalog` | `https://ollama.com` | No bearer lookup. |
+| `OllamaCloud` / `DirectCloudBearer` | `https://ollama.com` | Requires a bearer source from `setCloudBearer`. |
+
+`localConfig` has no configured bearer and uses `DenyServerAccount`.
+Use `setServer` to set the origin, optional bearer and account permission
+together. A configured-server bearer requires HTTPS. `BearerSource` lets
+the application supply a token when a request selects that source. Return
+`Nothing` for a missing token, which yields `MissingBearer`. Store and
+rotate credentials in the application. The
+[configuration recipes](../../examples/OllamaExamples.hs) show
+`customServer`, `authorizedCloud` and `publicCatalog`.
+
+A configured server can forward remote-backed inference or explicit
+Cloud model references. Account permission gates prepared requests marked
+`SignedInServerAccount`. The server determines forwarding.
+Client makes at most one HTTP request per invocation, with redirects,
+proxies, cookies and automatic retry disabled. The caller decides when
+to replay.
+
+## Manage client scope
+
+Use the handle inside `withClient config`. Calls beyond the concurrency
+limit return `AtCapacity` at admission. Scope exit closes admission and
+waits for calls already admitted to finish release. Subsequent calls on
+an escaped handle return `ClientClosed` with `Unsent`. Keep your worker
+threads inside the scope so they finish or are cancelled before your
+application proceeds.
+
+## Set deadlines and cancel
+
+Adjust `defaultLimits` and validate the new record with `setLimits`.
+The [longerStartup recipe](../../examples/OllamaExamples.hs) extends the
+headers timeout. A longer stage timeout is still bounded by the overall
+deadline.
+
+| Limit | Default | Scope |
+| --- | --- | --- |
+| `maxConcurrentCalls` | 32 | Admitted invocations per Client. |
+| `overallTimeoutMicros` | 30 minutes | One invocation from admission, including credential lookup, upload preparation, reads and callbacks. |
+| `headersTimeoutMicros` | 120 seconds | Opening the connection and sending the request through receipt of response headers. |
+| `readIdleTimeoutMicros` | 120 seconds | Each idle body read. |
+| `maxResponseBytes` / `maxRecordBytes` | 32 MiB / 8 MiB | Accepted single response bodies / individual streamed records. |
+| `maxUploadBytes` / `maxStagingBytes` | 1 GiB / 2 GiB | One upload source / aggregate staged bytes per Client. |
+
+Timeout fields use microseconds. A timeout produces `TimedOut` with
+the responsible deadline. Masked or uninterruptible work can delay timer
+delivery and cleanup. External asynchronous cancellation propagates as an
+exception after cleanup. Use a progress callback's `Stop` when you want
+an ordinary early-stop result from a stream. Closing a response does
+not guarantee that Ollama stops its own work or rolls back effects.

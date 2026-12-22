@@ -20,6 +20,9 @@ The first Hackage release establishes the public compatibility baseline for
   verified that both source archives include the relocated documents.
 - Linked README and Haddock readers to the offline Chat quickstart and to
   live configuration, streaming and typed failure examples.
+- Shipped a downstream Cabal Chat app with runtime model selection. Its
+  offline fixture checks successful replies, HTTP 503, intentional stop and
+  premature stream EOF against the installed library.
 - Added type-derived schemas and typed content decoding for single Chat and
   Generate, with separate request and generated-content failures.
 

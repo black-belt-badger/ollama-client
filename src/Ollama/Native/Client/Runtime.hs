@@ -63,7 +63,11 @@ data Failure
 
 -- | The strongest evidence available about the request at the point it failed.
 data RemoteOutcome
-  = Unsent | Unknown | ReceivedStatus Int | KnownSuccess Int | KnownUpload BlobUpload
+  = Unsent                   -- ^ Client has evidence that dispatch did not occur.
+  | Unknown                  -- ^ Dispatch may have occurred. No response status was observed.
+  | ReceivedStatus Int       -- ^ Headers established a status. Interpretation may still fail.
+  | KnownSuccess Int         -- ^ Interpretation established success before a later failure.
+  | KnownUpload BlobUpload   -- ^ Interpretation established an upload disposition before a later failure.
   deriving (Eq, Show)
 
 -- | Contains only classifications and safe numeric facts. The cleanup field
@@ -110,6 +114,8 @@ data Invocation = Invocation
   }
 
 -- | Open a scoped client, close admission on scope exit and drain admitted calls.
+-- Keep the handle within the callback. Calls after admission closes return
+-- 'ClientClosed'. External asynchronous exceptions propagate after cleanup.
 withClient :: ClientConfig -> (Client -> IO a) -> IO a
 withClient = withClientTransport (transportSettings getSystemCertificateStore Socket.close')
 
@@ -433,6 +439,8 @@ finishBody isUpload resources invocation request response rule = do
   pure value
 
 -- | Execute once, selecting the prepared body rule using the actual HTTP status.
+-- An unexpected status leaves the body unread. The returned 'ClientError'
+-- records the strongest observed 'RemoteOutcome'.
 runSingle :: Client -> API.PreparedSingle a -> IO (Either ClientError a)
 runSingle client operation = runInvocation client $ \resources invocation -> do
   let (head', body) = API.singleRequest operation

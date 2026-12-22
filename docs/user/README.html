@@ -7,14 +7,25 @@
 pre{overflow:auto;padding:1rem;border:1px solid}th,td{padding:.25rem .5rem;text-align:left}</style>
 </head><body><main>
 <h1 id="ollama-client-user-manual">Ollama Client user manual</h1>
+<p>Ollama Client executes prepared native Ollama operations over HTTP and
+TLS. Ollama API builds requests and supplies response decoders. Your
+application chooses models, manages credentials and decides how to use
+results or retry an operation.</p>
 <ol>
-<li><a href="public-client-guide.html#run-chat-offline">Run Chat offline</a> to prepare and execute a request against a loopback fixture.</li>
-<li><a href="public-client-guide.html#configure-a-live-server">Configure a live server</a> to use the same recipe with Ollama.</li>
-<li><a href="cookbook.html#stream-an-answer">Stream an answer</a> and <a href="cookbook.html#handle-typed-failures">handle typed failures</a>.</li>
-<li><a href="cookbook.html#decode-structured-output">Decode structured output</a> into your own result type.</li>
-<li><a href="public-client-guide.html#select-packages">Select packages</a> when adding the API and Client to your application.</li>
+<li><a href="public-client-guide.html#run-chat-offline">Run Chat offline</a> with the
+<a href="../../examples/local-chat/README.md">complete Cabal application</a> and a loopback fixture.</li>
+<li><a href="public-client-guide.html#configure-a-live-server">Run the same application with Ollama</a>.</li>
+<li><a href="public-client-guide.html#choose-an-executor">Choose an executor</a> and configure
+<a href="public-client-guide.html#choose-origins-and-credentials">origins and credentials</a>,
+<a href="public-client-guide.html#manage-client-scope">scope</a>, and
+<a href="public-client-guide.html#set-deadlines-and-cancel">deadlines and cancellation</a>.</li>
+<li><a href="cookbook.html#stream-an-answer">Stream an answer</a>,
+<a href="cookbook.html#handle-typed-failures">handle typed failures</a>, or
+<a href="cookbook.html#upload-a-blob">upload a blob</a>.</li>
+<li><a href="cookbook.html#decode-structured-output">Decode generated JSON</a> into your own result type.</li>
 </ol>
-<p>The <a href="../../examples/OllamaExamples.hs">shared examples</a> use public imports.
-The offline suite and installed archive consumer exercise them.</p>
+<p><a href="public-client-guide.html#select-packages">Select packages</a> for checkout,
+archive and index setup. The <a href="../../examples/OllamaExamples.hs">runnable recipes</a>
+use public imports and are exercised against the installed library.</p>
 
 </main></body></html>

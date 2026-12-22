@@ -2,29 +2,6 @@
 
 Start with the [Chat walkthrough](public-client-guide.md#run-chat-offline). The [shared examples](../../examples/OllamaExamples.hs) use the same public request preparation and scoped execution.
 
-## Test a downstream streaming caller offline
-
-The installed-package consumer in `packaging/consumer/Main.hs` runs the
-same streaming Chat recipe against three scripted HTTP responses. Configure
-a Client with the fixture's loopback origin and call `Examples.live` just
-as you would with a running Ollama server. The server checks the method,
-path and decoded JSON body before replying, so changing the prompt, model
-or streaming flag breaks the test even if the canned reply still fits.
-
-| Server reply | What the caller observes |
-| --- | --- |
-| A terminal Chat record immediately | Completion with the final message and zero progress callbacks |
-| HTTP 503 | A typed status failure and zero progress callbacks |
-| A progress record followed by a terminal record | The callback sees the first text fragment, returns Stop, and the caller receives Stopped |
-
-Run `./tools/verify-release` from the checkout to validate both source
-archives and exercise the consumer against the installed Cabal archive.
-The loopback fixture in `test/Fixture.hs`
-handles socket setup and HTTP framing. That setup is the cost of checking
-the actual wire request. For application-only tests of a verdict parser or
-a UI action, passing the Chat operation as an argument can be enough.
-These three transport-facing cases use the public Client directly.
-
 ## Decode structured output
 
 Use `runStructuredChat` or `runStructuredGenerate` for a single reply.
@@ -108,8 +85,8 @@ The Client's concurrency and overall timeout apply to the admitted
 the response. Schema preparation and generated-content decoding run outside
 that budget. The body byte limit still applies to the whole HTTP response.
 
-Run the recipe with the same setup as the
-[offline Chat walkthrough](public-client-guide.md#run-chat-offline).
+The following contributor checks execute the structured recipe against a
+loopback fixture. From a Client Git checkout with its locked Stack toolchain:
 
 ```bash
 (
@@ -123,7 +100,10 @@ Run the recipe with the same setup as the
 )
 ```
 
-With the paired archives and the Cabal setup from that walkthrough, run:
+For a Cabal source archive check, run from the unpacked Client archive.
+Use the API archive and constraint from
+[package selection](public-client-guide.md#select-packages), with
+`packages: . ollama-api-0.1.3.0.tar.gz` in the Client source directory.
 
 ```bash
 (
@@ -160,10 +140,27 @@ show both ways to consume the terminal record.
 For text, append `chatContent part` for each progress record
 and `chatContent (finalMessage final)` for the terminal record. The
 terminal record can carry a final delta. Progress callbacks run
-sequentially. `Stop` skips further reads and callbacks. The server may
-continue processing after the client releases the response.
+sequentially in the calling thread, one record at a time. Client owns the
+response through the callbacks and releases it before returning.
+`Stop` discards buffered data and skips further reads and callbacks.
+Keep text delivered before an early stop or failure marked as partial.
+The server may continue processing after Client releases the response.
 
 Next, [handle typed failures](#handle-typed-failures).
+
+## Test a downstream streaming caller offline
+
+Run the fixture from the [offline Chat walkthrough](public-client-guide.md#run-chat-offline).
+The [fixture source](../../examples/local-chat/fixture/Main.hs) checks
+the wire request and the executable's output and exit status.
+
+| Server reply and callback decision | Output and outcome |
+| --- | --- |
+| Single HTTP 200 success | `Hello!` |
+| Single HTTP 503 | `UnexpectedStatus 503 (ReceivedStatus 503)` with a failing exit status. |
+| Stream delivers `Hel`, then a terminal record carrying `lo!`. Callback returns `Continue`. | `Hello!` from the progress and terminal text. |
+| The same stream with a callback that returns `Stop`. | `Hel` then `Stopped`. |
+| Stream delivers `Hel` then EOF. Callback returns `Continue`. | `Hel` then `IncompleteStream (ReceivedStatus 200)` with a failing exit status. |
 
 ## Handle typed failures
 
@@ -181,6 +178,15 @@ the application can safely do next.
   decoding. `KnownSuccess` and `KnownUpload` can preserve a confirmed
   result when a callback or cleanup later fails.
 
+`UnexpectedStatus` reports a status outside the prepared response rules.
+Client leaves that response body unread. For the fixture's Chat 503,
+surface the status and decide at the application boundary whether to retry.
+For `IncompleteStream` after 200, preserve any already displayed text as
+partial and report the failure. Status 200 records what arrived in the
+headers. Completion requires the terminal record.
+`additionalCleanupFailure` reports the first secondary release
+failure if the invocation already has a primary failure.
+
 `ClientError` contains redacted classifications. The application owns any
 output or effects already produced by callbacks. Configuration validation
 returns `ConfigError`. A failure to open the client scope can raise
@@ -191,5 +197,13 @@ after cleanup.
 
 Use `runUpload` with a prepared blob digest and `Bytes` or `Snapshot`.
 The [upload recipes](../../examples/OllamaExamples.hs) show both sources.
-The Client verifies SHA-256 before dispatch. It stages a file through one
-private open object on POSIX and unlinks it before copying.
+Use `Bytes` for data in memory and `Snapshot` for a regular file. Client
+opens the source once, copies and hashes it into a private, unlinked POSIX
+staging file, then sends the verified snapshot. Keep the source stable while
+it is being copied. Byte and staging caps apply before dispatch. A digest
+mismatch yields `DigestMismatch` with `Unsent`.
+
+The invocation owns the snapshot and the response through cleanup.
+A `KnownUpload BlobCreated` outcome still identifies a created blob
+if response release later fails. Check the disposition before deciding
+whether to repeat an upload.
