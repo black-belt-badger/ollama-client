@@ -77,7 +77,7 @@ builder/destination pairs, plus the local Embed extensions branch.
 [API #25](https://github.com/black-belt-badger/ollama-api/issues/25) owns the
 first coordinated Hackage release. The final versions, exact paired candidates,
 compatibility and solver review, and approvals for upload and publication
-remain release gates. API `0.1.3.0` is provisional. The archived observation
+remain release gates. API `0.1.3.0` is confirmed for first Hackage publication. The archived observation
 on 8 December 2026 UTC recorded HTTP 404 for both public Hackage package
 endpoints. Consult the channel before reporting availability. Live endpoint
 coverage belongs to Demo #3, as recorded in API #25.
