@@ -23,9 +23,13 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing, listDirectory, removePathForcibly, renameFile)
 import System.FilePath.Posix ((</>), takeDirectory)
-import System.IO (Handle, IOMode (ReadMode, WriteMode), withBinaryFile)
+import System.IO (IOMode (WriteMode), withBinaryFile)
+import System.IO.Error (catchIOError, isEOFError)
 import System.Posix.Files (getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
+import System.Posix.IO (OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd)
+import qualified System.Posix.IO.ByteString as Posix
 import System.Posix.Temp (mkdtemp)
+import System.Posix.Types (Fd)
 
 data Member = Directory | Regular Bool Bytes.ByteString
 
@@ -110,10 +114,14 @@ maxCompressedBytes = 8 * 1024 * 1024
 maxExpandedBytes = 32 * 1024 * 1024
 maxMemberBytes = 16 * 1024 * 1024
 
--- Read at most one byte past the budget to distinguish exact-limit EOF.
-readCompressedChunk :: Handle -> Int -> IO Bytes.ByteString
-readCompressedChunk handle remaining = do
-  chunk <- Bytes.hGetSome handle (min (32 * 1024) (remaining + 1))
+withArchiveInput :: FilePath -> (Fd -> IO a) -> IO a
+withArchiveInput path = bracket (openFd path ReadOnly defaultFileFlags) closeFd
+
+-- Use descriptor reads so the EOF probe cannot prefetch beyond one byte.
+readCompressedChunk :: Fd -> Int -> IO Bytes.ByteString
+readCompressedChunk fd remaining = do
+  chunk <- catchIOError (Posix.fdRead fd (fromIntegral (min (32 * 1024) (remaining + 1)))) $ \err ->
+    if isEOFError err then pure Bytes.empty else ioError err
   require (Bytes.length chunk <= remaining) "Archive resource limit: compressed input exceeds 8 MiB"
   pure chunk
 
@@ -128,17 +136,17 @@ snapshotArchive input destination =
           unless (Bytes.null chunk) $ do
             Bytes.hPut target chunk
             copy source target (remaining - Bytes.length chunk)
-    withBinaryFile input ReadMode $ \source ->
+    withArchiveInput input $ \source ->
       withBinaryFile snapshot WriteMode $ \target -> copy source target maxCompressedBytes
     renameFile snapshot destination
 
 readArchive :: Int -> FilePath -> IO Archive
-readArchive maxFiles path = withBinaryFile path ReadMode $ \handle -> do
+readArchive maxFiles path = withArchiveInput path $ \fd -> do
   let params = Zlib.defaultDecompressParams {Zlib.decompressAllMembers = True}
       invalid reason = fail ("Invalid gzip stream: " ++ path ++ ": " ++ reason)
       collect compressedRemaining expandedRemaining chunks stream = case stream of
         Zlib.DecompressInputRequired supply -> do
-          chunk <- readCompressedChunk handle compressedRemaining
+          chunk <- readCompressedChunk fd compressedRemaining
           supply chunk >>= collect (compressedRemaining - Bytes.length chunk) expandedRemaining chunks
         Zlib.DecompressOutputAvailable chunk next -> do
           let size = Bytes.length chunk

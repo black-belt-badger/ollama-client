@@ -14,8 +14,8 @@ import System.Directory
   , removeFile, removePathForcibly )
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>), takeDirectory)
-import System.IO (IOMode (WriteMode), withBinaryFile)
-import System.Posix.Files (fileMode, getFileStatus, setFileCreationMask)
+import System.IO (IOMode (ReadMode, WriteMode), withBinaryFile)
+import System.Posix.Files (createNamedPipe, fileMode, getFileStatus, setFileCreationMask)
 import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (std_out), StdStream (UseHandle), callProcess, proc, withCreateProcess, waitForProcess)
 import Text.Printf (printf)
@@ -95,6 +95,21 @@ archiveFixturesWith entryPoints = do
     leftovers <- listDirectory snapshotDir
     unless (null leftovers) (fail "Archive snapshot refusal left a partial copy")
     reject gzipCheckers "compressed input over limit" "Archive resource limit: compressed input exceeds 8 MiB"
+    let excessBytes = 4096
+        readAheadInput = prefix <> withGzipComment (finalComment + excessBytes) emptyMember
+        unread = Bytes.drop (inputLimit + 1) readAheadInput
+        fifo = work </> "archive-stream"
+        streamLimitError = "Archive resource limit: compressed input exceeds 8 MiB"
+    Bytes.writeFile candidate readAheadInput
+    createNamedPipe fifo 0o600
+    checkInputConsumption candidate fifo unread $
+      rejectArchive (snapshotArchive fifo snapshot) snapshot "snapshot input consumption" streamLimitError
+    remainingSnapshots <- listDirectory snapshotDir
+    unless (null remainingSnapshots) (fail "Oversized archive stream left a partial copy")
+    let destination = work </> "rejected-stream"
+    checkInputConsumption candidate fifo unread $
+      rejectArchive (stageVerified (documentationTree "package") fifo destination)
+        destination "parser input consumption" streamLimitError
     -- The same ordinary tar in another compression format must fail before staging.
     Lazy.writeFile candidate (Zlib.compress (Lazy.fromStrict (members <> end)))
     reject gzipCheckers "zlib format" "Invalid gzip stream"
@@ -135,6 +150,19 @@ archiveFixturesWith entryPoints = do
     budgetFixtures work (writeTar candidate) candidate
     modeFixtures work writeTar candidate
     putStrLn "Archive fixtures passed"
+
+-- A second reader keeps the pipe open and collects every byte the verifier
+-- left unread. This checks consumption rather than just the refusal message.
+checkInputConsumption :: FilePath -> FilePath -> Bytes.ByteString -> IO () -> IO ()
+checkInputConsumption input fifo expected reject =
+  withCreateProcess (proc "sh" ["-c", "cat -- \"$1\" > \"$2\"", "archive-fixture", input, fifo]) $ \_ _ _ writer ->
+    withBinaryFile fifo ReadMode $ \reader -> do
+      reject
+      actual <- Bytes.hGetContents reader
+      exit <- waitForProcess writer
+      unless (exit == ExitSuccess && actual == expected) $
+        fail ("Archive read past the one-byte probe: expected " ++ show (Bytes.length expected)
+          ++ " unread bytes, found " ++ show (Bytes.length actual))
 
 modeFixtures :: FilePath -> (FilePath -> Bytes.ByteString -> IO ()) -> FilePath -> IO ()
 modeFixtures work writeTar candidate = do

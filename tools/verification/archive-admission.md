@@ -177,3 +177,19 @@ See `client-fixtures.log`, `client-over.log`, `client-exact.log`,
 `bash "$repair/replay-candidate-snapshot.sh" client` reruns the boundary
 checks and compares the retained snapshot. `REPLAY_RECEIPTS` can select
 a fresh output directory for another run.
+
+## Compressed input read boundary
+
+The snapshot copier and parser share a POSIX descriptor reader. Each
+read requests at most the smaller of 32 KiB and the remaining compressed
+budget plus one byte. Exact-limit EOF succeeds. If the probe returns one
+byte beyond the limit, the reader refuses it before forwarding the chunk to
+the snapshot or inflater. The output handle for the private snapshot can
+buffer writes because the input budget has already been checked.
+
+The fixture supplies a valid gzip stream with 4,096 bytes beyond the
+compressed limit through a named pipe. It measures the unread tail after
+each of the snapshot and parser calls. Both must leave 4,095 bytes in the
+stream and the rejected input must leave no snapshot or staged files. This
+covers actual input consumption in addition to the one-byte-over
+diagnostic.
