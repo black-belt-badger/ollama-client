@@ -122,7 +122,10 @@ readArchive maxFiles path = withBinaryFile path ReadMode $ \handle -> do
         Zlib.DecompressOutputAvailable chunk next -> do
           let size = Bytes.length chunk
           require (size <= expandedRemaining) "Archive resource limit: expanded TAR exceeds 32 MiB"
-          next >>= collect compressedRemaining (expandedRemaining - size) (chunk : chunks)
+          -- A small gzip member can return a slice of a much larger inflater
+          -- buffer. Keep only the produced bytes, even across many members.
+          let retained = Bytes.copy chunk
+          retained `seq` (next >>= collect compressedRemaining (expandedRemaining - size) (retained : chunks))
         Zlib.DecompressStreamEnd unused
           | Bytes.null unused -> pure (Bytes.concat (reverse chunks))
           | otherwise -> invalid "data after the last gzip member"

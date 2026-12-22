@@ -46,6 +46,8 @@ archiveFixturesWith entryPoints = do
     original <- Bytes.readFile ref
     writeTar candidate Bytes.empty
     emptyMember <- Bytes.readFile candidate
+    writeTar candidate (Bytes.singleton 0)
+    paddingMember <- Bytes.readFile candidate
 
     writeTar candidate (end <> block)
     lastMember <- Bytes.readFile candidate
@@ -64,6 +66,7 @@ archiveFixturesWith entryPoints = do
       , ("concatenated", firstMember <> lastMember)
       , ("split gzip magic", splitMember <> lastMember)
       , ("empty gzip members", emptyMembers <> original <> emptyMember)
+      , ("one-byte gzip members", original <> Bytes.concat (replicate 4096 paddingMember))
       , ("exact compressed limit", exact)
       ] $ \(label, valid) -> do
       Bytes.writeFile candidate valid

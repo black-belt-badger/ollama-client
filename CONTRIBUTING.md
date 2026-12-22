@@ -116,6 +116,7 @@ A source archive with 128 files can pass with or without explicit parents.
 The same inventory with more than 256 total headers is refused even when
 every directory is an expected parent. Source inventory checks still compare
 the expected regular paths and bytes and reject unexpected directories.
+Reference comparisons require matching explicit entries.
 
 Both formats accept up to 16 MiB per member and 32 MiB for the expanded TAR
 stream, including headers, member padding, end markers and final zero
@@ -135,7 +136,9 @@ headers, trailers and empty or concatenated members. Reads are at most
 distinguishes an archive ending exactly at the limit from excess input.
 The verifier refuses the excess before passing the read to the inflater.
 Valid concatenated members still form one TAR stream, and gzip and TAR
-framing checks still apply.
+framing checks still apply. The verifier retains only the expanded bytes
+produced by each output chunk, so small concatenated members do not pin
+whole inflater buffers.
 
 ### Archive permissions and staging
 
