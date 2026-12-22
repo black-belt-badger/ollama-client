@@ -1,0 +1,24 @@
+name: ollama-client-quickstart
+version: 0.1.0.0
+synopsis: A downstream native Ollama Chat application
+license: MIT
+dependencies:
+  - base >= 4.16.4 && < 4.22
+ghc-options: [-Wall, -Wcompat, -threaded]
+executables:
+  ollama-chat:
+    main: Main.hs
+    other-modules: []
+    dependencies:
+      - ollama-api ^>= 0.1.3.0
+      - ollama-client ^>= 0.1.0.0
+      - text >= 2.1 && < 2.2
+  ollama-chat-fixture:
+    main: Main.hs
+    source-dirs: [fixture, fixture/support]
+    dependencies:
+      - aeson >= 2.2 && < 2.3
+      - async >= 2.2 && < 2.3
+      - bytestring >= 0.12 && < 0.13
+      - network >= 3.2 && < 3.3
+      - process >= 1.6.23 && < 1.7

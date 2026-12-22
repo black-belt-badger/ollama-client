@@ -35,6 +35,11 @@ extra-doc-files:
   - docs/user/*.html
   - examples/*.hs
   - examples/local-chat/Main.hs
+  - examples/local-chat/README.md
+  - examples/local-chat/package.yaml
+  - examples/local-chat/ollama-client-quickstart.cabal
+  - examples/local-chat/fixture/Main.hs
+  - examples/local-chat/fixture/support/Loopback.hs
 extra-source-files:
   - package.yaml
   - packaging/consumer/Main.hs
@@ -75,7 +80,7 @@ library:
 tests:
   client-spec:
     main: Spec.hs
-    source-dirs: [test, examples, src]
+    source-dirs: [test, examples, examples/local-chat/fixture/support, src]
     ghc-options: [-threaded]
     build-tools:
       - hspec-discover:hspec-discover ^>= 2.11.18
