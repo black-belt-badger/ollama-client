@@ -41,7 +41,7 @@ branch includes the previous commit.
 | --- | --- | --- |
 | `issue-18-archive-budgets` | `70263c5bea3df221318b6b196eeb30038b43fd5e` | `0c65bede3f1258e7f80927f9220492c6a9240d78` |
 | `issue-19-archive-permissions` | `40717f13f6be9963d98f6a2dca23bb34d3f64173` | `76110b78f56d97a404584bc350911481d6ba744e` |
-| `issue-20-archive-input` | Combined replay | Combined replay |
+| `issue-20-archive-input` | `87f5eed696dbe46e3c55a80aee5b6277e58cfe64` | `f79858fc28d960e5b33b21e455dc5818d7c34d74` |
 
 Both repositories passed `./tools/verify-release --archive-fixtures` with
 the #18 and #19 changes. The first #19 replay caught a fixture checksum
@@ -65,3 +65,57 @@ real verifier entry points before synchronizing.
 Rebuild the coordinated release artifacts under
 [Arkalos #17](https://github.com/black-belt-badger/Arkalos/issues/17).
 The local verification archives are rehearsal inputs for this tooling change.
+
+## Client replay at the combined implementation revision
+
+From a clean snapshot of `f79858fc28d960e5b33b21e455dc5818d7c34d74`:
+
+```sh
+export PATH="/home/marek/.ghcup/ghc/9.10.3/bin:/home/marek/.ghcup/bin:/home/marek/.local/bin:$PATH"
+export STACK_ROOT=/home/marek/.stack
+export TMPDIR=/var/tmp/9rove-marek/ollama-archive-18-20
+export EXPECTED_SHA=f79858fc28d960e5b33b21e455dc5818d7c34d74
+export OLLAMA_SCHEMA_TO_GRAMMAR=/home/marek/.local/bin/ollama-client-grammar-b12734
+export OLLAMA_GBNF_ACCEPTS="$OLLAMA_SCHEMA_TO_GRAMMAR"
+./tools/verify-release --archive-fixtures
+./tools/verify-release
+```
+
+Both commands passed. The compiler resolved to
+`/home/marek/.ghcup/ghc/9.10.3/bin/ghc-9.10.3`. Both seeded suites passed
+259 examples and ran the configured grammar probes. The full verifier
+validated and staged both source formats, verified Hackage-format file
+and fragment links across 14 Haddock pages, built and ran the registered
+Cabal archive consumer, rejected all eight hidden imports, and ran the
+installed loopback Chat quickstart. The consumer linked the locked API
+revision `0e9f2cc1b613c1b806aa20c5392ccca761a56210` as unit
+`ollama-api-0.1.3.0-86hO1qsJcU4GOD0tvzjYQw`.
+
+| Replay archive | Regular files | Explicit dirs | TAR headers | Compressed bytes | Expanded bytes | Largest member (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cabal | 59 | 16 | 75 | 111352 | 512512 | 66456 |
+| Stack | 59 | 19 | 78 | 112126 | 514048 | 66456 |
+| Raw Haddock | 57 | 13 | 70 | 215404 | 1966080 | 629072 |
+| Checked Haddock | 57 | 13 | 70 | 213772 | 1976320 | 629072 |
+
+| Replay archive | SHA-256 |
+| --- | --- |
+| Cabal | `97b41a6086b580c90b2cad386a666ebc562647d03172781952df84ad9efede85` |
+| Stack | `f50d5cd105b74187a956a7fff064cd768aa143d8a6288d7f9de65bb392747de4` |
+| Raw Haddock | `bfc8cd7a87f9ea79321a2924841670a539544997d8c6b20caa647bac03af9905` |
+| Checked Haddock | `6db2ba28c8e69473a4687d66f9a50467e0912f1d6e11573f86ab6329100beff5` |
+
+The package checker accepted exact 8,388,608-byte inputs built from each
+of these source formats and the raw Haddock input. At 8,388,609 bytes it
+returned the compressed resource diagnostic. Changing only README mode
+in each source archive or the public module page mode in the Haddock
+archive to `0000`, with valid TAR and gzip checksums, returned the
+permissions diagnostic. All refusals left the staging destinations
+empty or absent. With umask `0002`, staged source directories and README
+were `0775` and `0644`. The doc repack contains `0755` directories and
+`0644` files.
+
+Local receipts are under `/var/tmp/9rove-marek/ollama-archive-18-20`.
+See `client-final.log`, `client-source-{cabal,stack}-probes.log`,
+`client-docs-probes.log`, and the archives, installed package database and
+consumer under `client-baseline/.stack-work/verification/9.10.3-F1Ff8r/`.
