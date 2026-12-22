@@ -22,7 +22,10 @@ The first Hackage release establishes the public compatibility baseline for
   live configuration, streaming and typed failure examples.
 - Shipped a downstream Cabal Chat app with runtime model selection. Its
   offline fixture checks successful replies, HTTP 503, intentional stop and
-  premature stream EOF against the installed library.
+  premature stream EOF against the installed library. The fixture also
+  distinguishes a selected decoder's malformed body from a rejected status.
+- Refresh the six Stack plans to the integrated API guide revision. The
+  API pin keeps the same prepared contracts and runtime dependencies.
 - Added type-derived schemas and typed content decoding for single Chat and
   Generate, with separate request and generated-content failures.
 

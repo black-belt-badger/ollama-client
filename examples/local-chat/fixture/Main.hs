@@ -18,6 +18,8 @@ main = do
     [app] -> do
       replay app "chat" 200 completed (ExitSuccess, "Hello!\n", "")
       replay app "chat" 503 "" (ExitFailure 1, "", "UnexpectedStatus 503 (ReceivedStatus 503)\n")
+      replay app "chat" 200 "not JSON"
+        (ExitFailure 1, "", "ProtocolFailed MalformedResponse (ReceivedStatus 200)\n")
       replay app "stream" 200 (progress <> terminal) (ExitSuccess, "Hello!\n", "")
       replay app "stop" 200 (progress <> terminal) (ExitSuccess, "Hel\nStopped\n", "")
       replay app "stream" 200 progress (ExitFailure 1, "Hel\n", "IncompleteStream (ReceivedStatus 200)\n")

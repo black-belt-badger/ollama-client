@@ -7,7 +7,10 @@ cabal-version: 1.18
 name:           ollama-client
 version:        0.1.0.0
 synopsis:       Managed HTTP client for native Ollama operations
-description:    Execute prepared Ollama operations with scoped HTTP and TLS, bounded streaming, and digest-verified blob uploads.
+description:    Execute prepared ollama-api operations with scoped HTTP and TLS, bounded
+                streaming, and digest-verified blob uploads. Start with
+                "Ollama.Native.Client" and its links to the bundled offline Chat
+                application, configuration guide and streaming cookbook.
 category:       Network
 homepage:       https://github.com/black-belt-badger/ollama-client#readme
 bug-reports:    https://github.com/black-belt-badger/ollama-client/issues

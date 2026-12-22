@@ -18,8 +18,9 @@ cabal build exe:ollama-chat exe:ollama-chat-fixture
 ```
 
 The first line of the transcript is `Hello!`. The fixture then exercises
-HTTP 503, normal stream completion, intentional stop, and a stream that
-ends after `Hel` with `IncompleteStream (ReceivedStatus 200)`.
+HTTP 503, a malformed HTTP 200 response, normal stream completion,
+intentional stop, and a stream that ends after `Hel` with
+`IncompleteStream (ReceivedStatus 200)`.
 [See the complete transcript](cookbook.md#test-a-downstream-streaming-caller-offline).
 
 In [Main.hs](../../examples/local-chat/Main.hs), `chatInput` builds the
@@ -47,12 +48,11 @@ Create `cabal.project` in the same directory.
 
 ```cabal
 packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
-constraints: text-iso8601 >= 0.1.1.2
 ```
 
 **From Git checkouts.** Run `cabal sdist --ignore-project` separately
 from the Client checkout and from
-[the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/9b4e5e97fd412a509f220952497641b76fb0780c).
+[the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/0e9f2cc1b613c1b806aa20c5392ccca761a56210).
 Use those archives in the preceding setup. Record the source revision of
 each archive you test because the same package version can appear in
 different development snapshots.
