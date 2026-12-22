@@ -6,7 +6,7 @@ import Control.Monad (forM_, unless, void, when)
 import qualified Data.ByteString as Bytes
 import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
-import Data.Bits ((.&.), xor)
+import Data.Bits ((.&.), (.|.), xor)
 import Data.List (isInfixOf)
 import SourceArchive (Archive, againstReference, againstSource, documentationTree, fileNames, stageArchive)
 import System.Directory
@@ -40,6 +40,7 @@ archiveFixturesWith entryPoints = do
           [ stageVerified (againstReference ref)
           , stageVerified (againstSource work "package" ["README.md"])
           ] ++ map ($ ref) entryPoints
+        gzipCheckers = stageVerified (documentationTree "package") : checkers
     Bytes.writeFile (work </> "README.md") contents
     writeTar ref (members <> end)
     original <- Bytes.readFile ref
@@ -50,29 +51,48 @@ archiveFixturesWith entryPoints = do
     lastMember <- Bytes.readFile candidate
     writeTar candidate members
     firstMember <- Bytes.readFile candidate
-    forM_ [("single", original), ("concatenated", firstMember <> lastMember)] $ \(label, valid) -> do
+    let -- The next gzip magic spans two 32 KiB reads.
+        splitMember = withGzipComment (32 * 1024 - Bytes.length firstMember - 2) firstMember
+        emptyMembers = Bytes.concat (replicate 2048 emptyMember)
+        prefix = original <> emptyMembers
+        inputLimit = 8 * 1024 * 1024
+        finalComment = inputLimit - Bytes.length prefix - Bytes.length emptyMember - 1
+        exact = prefix <> withGzipComment finalComment emptyMember
+        over = prefix <> withGzipComment (finalComment + 1) emptyMember
+    forM_
+      [ ("single", original)
+      , ("concatenated", firstMember <> lastMember)
+      , ("split gzip magic", splitMember <> lastMember)
+      , ("empty gzip members", emptyMembers <> original <> emptyMember)
+      , ("exact compressed limit", exact)
+      ] $ \(label, valid) -> do
       Bytes.writeFile candidate valid
-      forM_ (zip [(1 :: Int)..] checkers) $ \(index, verify) -> do
+      forM_ (zip [(1 :: Int)..] gzipCheckers) $ \(index, verify) -> do
         let destination = work </> (label ++ "-" ++ show index)
         verify candidate destination
         actual <- Bytes.readFile (destination </> "package/README.md")
         unless (actual == contents) (fail "Valid archive did not stage the expected bytes")
 
-    let reject label diagnostic = forM_ checkers $ \verify ->
+    let reject using label diagnostic = forM_ using $ \verify ->
           rejectArchive (verify candidate (work </> "rejected")) (work </> "rejected") label diagnostic
+    unless (Bytes.length exact == inputLimit && Bytes.length over == inputLimit + 1)
+      (fail "Incorrect compressed boundary fixture size")
+    Bytes.writeFile candidate over
+    reject gzipCheckers "compressed input over limit" "Archive resource limit: compressed input exceeds 8 MiB"
     -- The same ordinary tar in another compression format must fail before staging.
     Lazy.writeFile candidate (Zlib.compress (Lazy.fromStrict (members <> end)))
-    reject "zlib format" "Invalid gzip stream"
+    reject gzipCheckers "zlib format" "Invalid gzip stream"
     Bytes.writeFile candidate (original <> Char8.pack "\n")
-    reject "data after gzip" "Invalid gzip stream"
+    reject gzipCheckers "data after gzip" "Invalid gzip stream"
     forM_
       [ ("gzip checksum", flipByte (Bytes.length original - 8) original)
       , ("gzip size", flipByte (Bytes.length original - 1) original)
       , ("gzip trailer", Bytes.take (Bytes.length original - 8) original)
       , ("later gzip trailer", original <> Bytes.take (Bytes.length emptyMember - 8) emptyMember)
+      , ("split gzip magic truncated", splitMember <> Bytes.take 1 lastMember)
       ] $ \(label, damaged) -> do
         Bytes.writeFile candidate damaged
-        reject label "Invalid gzip stream"
+        reject gzipCheckers label "Invalid gzip stream"
     let rawCases =
           [ ("missing TAR end", members, "TAR end marker")
           , ("one TAR end block", members <> block, "TAR end marker")
@@ -95,7 +115,7 @@ archiveFixturesWith entryPoints = do
           ]
     forM_ rawCases $ \(label, bytes, diagnostic) -> do
       writeTar candidate bytes
-      reject label diagnostic
+      reject checkers label diagnostic
     budgetFixtures work (writeTar candidate) candidate
     modeFixtures work writeTar candidate
     putStrLn "Archive fixtures passed"
@@ -222,6 +242,14 @@ stageVerified verify candidate destination = do
 flipByte :: Int -> Bytes.ByteString -> Bytes.ByteString
 flipByte offset bytes =
   Bytes.take offset bytes <> Bytes.singleton (Bytes.index bytes offset `xor` 1) <> Bytes.drop (offset + 1) bytes
+
+-- The fixture compressor uses gzip -n, so the ten-byte header has no
+-- optional fields. A comment adds input bytes without changing the trailer.
+withGzipComment :: Int -> Bytes.ByteString -> Bytes.ByteString
+withGzipComment size member =
+  Bytes.take 3 member <> Bytes.singleton (Bytes.index member 3 .|. 16)
+    <> Bytes.take 6 (Bytes.drop 4 member) <> Bytes.replicate size 65
+    <> Bytes.singleton 0 <> Bytes.drop 10 member
 
 regular :: String -> Bytes.ByteString -> Bytes.ByteString
 regular name contents =

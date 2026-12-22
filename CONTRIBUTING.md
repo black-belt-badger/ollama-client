@@ -125,6 +125,18 @@ slots. Each limit is inclusive. Resource refusals start with
 `Archive resource limit`. Inventory, type, content and malformed input
 checks have their own diagnostics.
 
+The gzip input cap is 8 MiB (8,388,608 bytes) for source and documentation
+archives. Fresh Cabal, Stack and Haddock inputs were all below 0.6 MiB, so
+the cap leaves more than thirteen times the largest measured compressed
+size. The input and expanded caps apply independently. Compressed bytes
+are counted as they are read, across the entire stream, including gzip
+headers, trailers and empty or concatenated members. Reads are at most
+32 KiB and at most one byte past the remaining allowance. That byte
+distinguishes an archive ending exactly at the limit from excess input.
+The verifier refuses the excess before passing the read to the inflater.
+Valid concatenated members still form one TAR stream, and gzip and TAR
+framing checks still apply.
+
 ### Archive permissions and staging
 
 Cabal and Stack source distributions and the Hackage-format Haddock inputs

@@ -100,9 +100,10 @@ checkInventory expected actual = do
   require (Set.null extra) ("Unexpected archive paths: " ++ show (Set.toList extra))
   require (Set.null missing) ("Missing archive paths: " ++ show (Set.toList missing))
 
-sourceFileLimit, documentationFileLimit, maxExpandedBytes, maxMemberBytes :: Int
+sourceFileLimit, documentationFileLimit, maxCompressedBytes, maxExpandedBytes, maxMemberBytes :: Int
 sourceFileLimit = 128
 documentationFileLimit = 256
+maxCompressedBytes = 8 * 1024 * 1024
 maxExpandedBytes = 32 * 1024 * 1024
 maxMemberBytes = 16 * 1024 * 1024
 
@@ -110,19 +111,24 @@ readArchive :: Int -> FilePath -> IO Archive
 readArchive maxFiles path = withBinaryFile path ReadMode $ \handle -> do
   let params = Zlib.defaultDecompressParams {Zlib.decompressAllMembers = True}
       invalid reason = fail ("Invalid gzip stream: " ++ path ++ ": " ++ reason)
-      collect remaining chunks stream = case stream of
-        Zlib.DecompressInputRequired supply ->
-          Bytes.hGetSome handle (32 * 1024) >>= supply >>= collect remaining chunks
+      collect compressedRemaining expandedRemaining chunks stream = case stream of
+        Zlib.DecompressInputRequired supply -> do
+          -- Reserve one byte to distinguish exact-limit EOF from excess
+          -- input. Never pass an over-budget chunk to the inflater.
+          chunk <- Bytes.hGetSome handle (min (32 * 1024) (compressedRemaining + 1))
+          let size = Bytes.length chunk
+          require (size <= compressedRemaining) "Archive resource limit: compressed input exceeds 8 MiB"
+          supply chunk >>= collect (compressedRemaining - size) expandedRemaining chunks
         Zlib.DecompressOutputAvailable chunk next -> do
           let size = Bytes.length chunk
-          require (size <= remaining) "Archive resource limit: expanded TAR exceeds 32 MiB"
-          next >>= collect (remaining - size) (chunk : chunks)
+          require (size <= expandedRemaining) "Archive resource limit: expanded TAR exceeds 32 MiB"
+          next >>= collect compressedRemaining (expandedRemaining - size) (chunk : chunks)
         Zlib.DecompressStreamEnd unused
           | Bytes.null unused -> pure (Bytes.concat (reverse chunks))
           | otherwise -> invalid "data after the last gzip member"
         Zlib.DecompressStreamError err -> invalid (show err)
   -- Require gzip framing and check every trailer before interpreting tar.
-  bytes <- collect maxExpandedBytes [] (Zlib.decompressIO Zlib.gzipFormat params)
+  bytes <- collect maxCompressedBytes maxExpandedBytes [] (Zlib.decompressIO Zlib.gzipFormat params)
   either fail pure (readTar maxFiles bytes)
 
 readTar :: Int -> Bytes.ByteString -> Either String Archive

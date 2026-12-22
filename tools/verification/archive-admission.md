@@ -1,0 +1,67 @@
+# Archive admission verification
+
+This record covers [Arkalos #18](https://github.com/black-belt-badger/Arkalos/issues/18),
+[#19](https://github.com/black-belt-badger/Arkalos/issues/19) and
+[#20](https://github.com/black-belt-badger/Arkalos/issues/20). See
+[the contributor workflow](../../CONTRIBUTING.md#archive-admission-limits)
+for the admission contract.
+
+## Baseline measurements
+
+Ollama API `afd089123b859d18ada3c22a51ff3021124eb52f` and Ollama Client
+`b15d9cd60dbd42afc56619e0c212a71c0a0906a7` were used to generate fresh
+inputs before the combined replay. Cabal 3.16.1.0, Stack 3.11.1, and GHC
+and Haddock 9.10.3 ran on Linux with umask `0002`. Counts exclude TAR end
+markers and zero padding. Sizes are bytes. The docs rows measure input
+before repair and repacking.
+
+| Archive | Regular files | Explicit dirs | TAR headers | Compressed | Expanded | Largest member | File modes | Dir modes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| API Cabal | 81 | 13 | 94 | 201038 | 915968 | 64787 | 0644 | 0755 |
+| API Stack | 81 | 15 | 96 | 202338 | 916992 | 64787 | 0644 | 0755 |
+| API Haddock | 125 | 13 | 138 | 611886 | 6467584 | 837765 | 0644 | 0755 |
+| Client Cabal | 59 | 16 | 75 | 110108 | 509440 | 66456 | 0644 | 0755 |
+| Client Stack | 59 | 19 | 78 | 110838 | 510976 | 66456 | 0644 | 0755 |
+| Client Haddock | 57 | 13 | 70 | 214210 | 1966080 | 629072 | 0644 (42), 0664 (15) | 0775 |
+
+Stack records extra parent directories. The two source formats use the same
+portable modes. Client's raw Haddock tar preserves local group-write mode
+on some generated files and its explicit directories. Staging normalizes
+the file modes and creates new directories using the local creation mask.
+The ordinary examples and quickstarts are compiled or run with the
+documented Haskell tooling. The fixture suite also runs an owner-executable
+staged script and checks file and directory modes with a `0077` creation mask.
+
+## Local patch sequence
+
+Both repositories use the Development-linked branches below. Each successive
+branch includes the previous commit.
+
+| Issue branch | Ollama API | Ollama Client |
+| --- | --- | --- |
+| `issue-18-archive-budgets` | `70263c5bea3df221318b6b196eeb30038b43fd5e` | `0c65bede3f1258e7f80927f9220492c6a9240d78` |
+| `issue-19-archive-permissions` | `40717f13f6be9963d98f6a2dca23bb34d3f64173` | `76110b78f56d97a404584bc350911481d6ba744e` |
+| `issue-20-archive-input` | Combined replay | Combined replay |
+
+Both repositories passed `./tools/verify-release --archive-fixtures` with
+the #18 and #19 changes. The first #19 replay caught a fixture checksum
+that included payload bytes. The corrected fixture recomputes only the
+512-byte header checksum, leaving the payload and path untouched.
+
+## Synchronization handoff
+
+The reference EDGAR sources were read from `ci/` at SEC EDGAR API
+`5bfa0dcfb7d632060b50ccdeece24f6764910cf2` and SEC EDGAR Client
+`fd3f5da0de6fd3bfcd80a43026cad2a4e0f9469f`. At these revisions the EDGAR
+fixtures match the original Ollama fixtures. The EDGAR parser applies a
+single 128-header limit and has no documentation admission entry point.
+After the independent EDGAR API #21 and Demo #1 work is integrated,
+reconcile the resulting immutable parser revisions, retaining any
+entry-point and policy differences. Replay the appropriate fixtures and
+real verifier entry points before synchronizing.
+[EDGAR API #21](https://github.com/black-belt-badger/sec-edgar-api/issues/21) ·
+[EDGAR Demo #1](https://github.com/black-belt-badger/sec-edgar-demo/issues/1)
+
+Rebuild the coordinated release artifacts under
+[Arkalos #17](https://github.com/black-belt-badger/Arkalos/issues/17).
+The local verification archives are rehearsal inputs for this tooling change.
