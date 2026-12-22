@@ -6,10 +6,12 @@ module SourceArchive
   , againstSource
   , documentationTree
   , fileNames
+  , snapshotArchive
   , stageArchive
   ) where
 
 import qualified Codec.Compression.Zlib.Internal as Zlib
+import Control.Exception (bracket)
 import Control.Monad (forM_, unless)
 import Data.Bits ((.&.))
 import qualified Data.ByteString as Bytes
@@ -19,10 +21,11 @@ import Data.List (isSuffixOf, unfoldr)
 import qualified Data.List as List
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import System.Directory (createDirectoryIfMissing, listDirectory)
+import System.Directory (createDirectoryIfMissing, listDirectory, removePathForcibly, renameFile)
 import System.FilePath.Posix ((</>), takeDirectory)
-import System.IO (IOMode (ReadMode), withBinaryFile)
+import System.IO (Handle, IOMode (ReadMode, WriteMode), withBinaryFile)
 import System.Posix.Files (getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
+import System.Posix.Temp (mkdtemp)
 
 data Member = Directory | Regular Bool Bytes.ByteString
 
@@ -107,18 +110,36 @@ maxCompressedBytes = 8 * 1024 * 1024
 maxExpandedBytes = 32 * 1024 * 1024
 maxMemberBytes = 16 * 1024 * 1024
 
+-- Read at most one byte past the budget to distinguish exact-limit EOF.
+readCompressedChunk :: Handle -> Int -> IO Bytes.ByteString
+readCompressedChunk handle remaining = do
+  chunk <- Bytes.hGetSome handle (min (32 * 1024) (remaining + 1))
+  require (Bytes.length chunk <= remaining) "Archive resource limit: compressed input exceeds 8 MiB"
+  pure chunk
+
+-- The destination is inside the driver's private work directory. Publish
+-- the snapshot only after EOF and remove partial copies on refusal.
+snapshotArchive :: FilePath -> FilePath -> IO ()
+snapshotArchive input destination =
+  bracket (mkdtemp (takeDirectory destination </> ".archive-snapshot.")) removePathForcibly $ \work -> do
+    let snapshot = work </> "archive.tar.gz"
+        copy source target remaining = do
+          chunk <- readCompressedChunk source remaining
+          unless (Bytes.null chunk) $ do
+            Bytes.hPut target chunk
+            copy source target (remaining - Bytes.length chunk)
+    withBinaryFile input ReadMode $ \source ->
+      withBinaryFile snapshot WriteMode $ \target -> copy source target maxCompressedBytes
+    renameFile snapshot destination
+
 readArchive :: Int -> FilePath -> IO Archive
 readArchive maxFiles path = withBinaryFile path ReadMode $ \handle -> do
   let params = Zlib.defaultDecompressParams {Zlib.decompressAllMembers = True}
       invalid reason = fail ("Invalid gzip stream: " ++ path ++ ": " ++ reason)
       collect compressedRemaining expandedRemaining chunks stream = case stream of
         Zlib.DecompressInputRequired supply -> do
-          -- Reserve one byte to distinguish exact-limit EOF from excess
-          -- input. Never pass an over-budget chunk to the inflater.
-          chunk <- Bytes.hGetSome handle (min (32 * 1024) (compressedRemaining + 1))
-          let size = Bytes.length chunk
-          require (size <= compressedRemaining) "Archive resource limit: compressed input exceeds 8 MiB"
-          supply chunk >>= collect (compressedRemaining - size) expandedRemaining chunks
+          chunk <- readCompressedChunk handle compressedRemaining
+          supply chunk >>= collect (compressedRemaining - Bytes.length chunk) expandedRemaining chunks
         Zlib.DecompressOutputAvailable chunk next -> do
           let size = Bytes.length chunk
           require (size <= expandedRemaining) "Archive resource limit: expanded TAR exceeds 32 MiB"

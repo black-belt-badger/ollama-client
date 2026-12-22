@@ -60,6 +60,12 @@ verifyRelease args = do
   candidate <- mkdtemp (work </> version ++ "-")
   putStrLn ("Build and archive evidence at " ++ candidate)
   writeFile (candidate </> "client-revision.txt") (revision ++ "\n")
+  let package = "ollama-client-0.1.0.0"
+      stackDir = candidate </> "stack"
+      cabalDir = candidate </> "cabal"
+  createDirectory cabalDir
+  forM_ candidateInput $ \input ->
+    checkPackage ["snapshot-archive", input, cabalDir </> package ++ ".tar.gz"]
 
   -- Stack can regenerate the Cabal file before the drift check sees it.
   verifyManifest candidate
@@ -95,13 +101,11 @@ verifyRelease args = do
   readProcess "ghc-pkg" (packageDBs [snapshotDB] ++ ["--ipid", "describe", "--expand-pkgroot", apiUnit]) ""
     >>= writeFile (candidate </> "ollama-api.conf")
   putStrLn ("Archive consumer API unit: " ++ apiUnit)
-  let stackDir = candidate </> "stack"
-      cabalDir = candidate </> "cabal"
-  mapM_ (createDirectoryIfMissing True) [stackDir, cabalDir]
+  createDirectory stackDir
   stack ["sdist", "--tar-dir", stackDir]
   case candidateInput of
     Nothing -> cabalArchive cabalDir
-    Just archive -> copyFile archive (cabalDir </> "ollama-client-0.1.0.0.tar.gz")
+    Just _ -> pure ()
   snapshotBin <- (</> "bin") <$> askStack ["path", "--snapshot-install-root"]
   let required = releaseFiles ++ ["ollama-client.cabal", "packaging/consumer/Main.hs", "test/Fixture.hs",
                                   "examples/OllamaExamples.hs", "examples/StructuredOutput.hs",
@@ -109,8 +113,7 @@ verifyRelease args = do
                                   "examples/local-chat/package.yaml", "examples/local-chat/ollama-client-quickstart.cabal",
                                   "examples/local-chat/fixture/Main.hs", "examples/local-chat/fixture/support/Loopback.hs"]
   forM_ required $ \file -> unless (file `elem` files) (fail ("Source inventory lacks " ++ file))
-  let package = "ollama-client-0.1.0.0"
-      staged archiveDir = archiveDir </> "staged"
+  let staged archiveDir = archiveDir </> "staged"
   forM_ [stackDir, cabalDir] $ \archiveDir -> do
     let archive = archiveDir </> package ++ ".tar.gz"
     checkPackage ["archive", root, package, inventory, archive, staged archiveDir]

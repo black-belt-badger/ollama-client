@@ -119,3 +119,33 @@ Local receipts are under `/var/tmp/9rove-marek/ollama-archive-18-20`.
 See `client-final.log`, `client-source-{cabal,stack}-probes.log`,
 `client-docs-probes.log`, and the archives, installed package database and
 consumer under `client-baseline/.stack-work/verification/9.10.3-F1Ff8r/`.
+
+## Supplied candidate snapshot
+
+Both full release drivers read a supplied source candidate through the
+same 8 MiB compressed-input budget as the archive parser. The checker
+copies bounded chunks into a private temporary directory. It reads at most
+one byte beyond the budget and refuses that byte before writing it. A
+complete copy is renamed into place only after EOF. Refusal removes the
+temporary copy, and later checks read the retained snapshot. This also
+keeps verification independent of changes to the caller's archive path
+after the snapshot is complete.
+
+Run the shared snapshot fixture with `./tools/verify-release --archive-fixtures`.
+The full-driver boundary replay uses the ordinary supplied-candidate
+commands with valid concatenated gzip files of 8,388,608 and 8,388,609
+bytes. On success it compares the retained snapshot with the input. On
+refusal it checks the compressed resource diagnostic and the absence of
+a candidate file, partial copy, and staged source tree.
+
+## Local issue evidence pointers
+
+The per-issue handoff files list the final local revisions in both
+checkouts and the receipts for the relevant acceptance checks. They are
+under `/var/tmp/9rove-marek/ollama-archive-18-20/repair/`.
+
+| Arkalos issue | Local handoff | Evidence |
+| --- | --- | --- |
+| [#18](https://github.com/black-belt-badger/Arkalos/issues/18) | `arkalos-18.md` | File and header limits, member and expanded-byte boundaries, and measured release archives |
+| [#19](https://github.com/black-belt-badger/Arkalos/issues/19) | `arkalos-19.md` | Mode-only mutations, staging permissions, and installed commands |
+| [#20](https://github.com/black-belt-badger/Arkalos/issues/20) | `arkalos-20.md` | Parser and full-driver compressed limits, cleanup, and retained release artifacts |

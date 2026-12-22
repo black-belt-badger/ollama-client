@@ -8,9 +8,10 @@ import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
 import Data.Bits ((.&.), (.|.), xor)
 import Data.List (isInfixOf)
-import SourceArchive (Archive, againstReference, againstSource, documentationTree, fileNames, stageArchive)
+import SourceArchive (Archive, againstReference, againstSource, documentationTree, fileNames, snapshotArchive, stageArchive)
 import System.Directory
-  ( createDirectory, createDirectoryIfMissing, doesPathExist, getTemporaryDirectory, removePathForcibly )
+  ( createDirectory, createDirectoryIfMissing, doesPathExist, getTemporaryDirectory, listDirectory
+  , removeFile, removePathForcibly )
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>), takeDirectory)
 import System.IO (IOMode (WriteMode), withBinaryFile)
@@ -80,7 +81,19 @@ archiveFixturesWith entryPoints = do
           rejectArchive (verify candidate (work </> "rejected")) (work </> "rejected") label diagnostic
     unless (Bytes.length exact == inputLimit && Bytes.length over == inputLimit + 1)
       (fail "Incorrect compressed boundary fixture size")
+    let snapshotDir = work </> "snapshots"
+        snapshot = snapshotDir </> "candidate.tar.gz"
+    createDirectory snapshotDir
+    Bytes.writeFile candidate exact
+    snapshotArchive candidate snapshot
+    actual <- Bytes.readFile snapshot
+    unless (actual == exact) (fail "Candidate snapshot differs at the compressed input limit")
+    removeFile snapshot
     Bytes.writeFile candidate over
+    rejectArchive (snapshotArchive candidate snapshot) snapshot
+      "candidate snapshot over limit" "Archive resource limit: compressed input exceeds 8 MiB"
+    leftovers <- listDirectory snapshotDir
+    unless (null leftovers) (fail "Archive snapshot refusal left a partial copy")
     reject gzipCheckers "compressed input over limit" "Archive resource limit: compressed input exceeds 8 MiB"
     -- The same ordinary tar in another compression format must fail before staging.
     Lazy.writeFile candidate (Zlib.compress (Lazy.fromStrict (members <> end)))
