@@ -173,6 +173,10 @@ the wire request and the executable&#39;s output and exit status.</p>
 <td><code>UnexpectedStatus 503 (ReceivedStatus 503)</code> with a failing exit status.</td>
 </tr>
 <tr>
+<td>Single HTTP 200 with invalid JSON</td>
+<td><code>ProtocolFailed MalformedResponse (ReceivedStatus 200)</code> with a failing exit status.</td>
+</tr>
+<tr>
 <td>Stream delivers <code>Hel</code>, then a terminal record carrying <code>lo!</code>. Callback returns <code>Continue</code>.</td>
 <td><code>Hello!</code> from the progress and terminal text.</td>
 </tr>
@@ -204,6 +208,8 @@ result when a callback or cleanup later fails.</li>
 <p><code>UnexpectedStatus</code> reports a status outside the prepared response rules.
 Client leaves that response body unread. For the fixture&#39;s Chat 503,
 surface the status and decide at the application boundary whether to retry.
+A malformed body after HTTP 200 instead reaches the API decoder. The Client
+returns the redacted <code>ProtocolFailed MalformedResponse</code> classification.
 For <code>IncompleteStream</code> after 200, preserve any already displayed text as
 partial and report the failure. Status 200 records what arrived in the
 headers. Completion requires the terminal record.

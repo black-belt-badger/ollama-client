@@ -10,7 +10,6 @@ Cabal file. Create `cabal.project` in the same directory.
 
 ```cabal
 packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
-constraints: text-iso8601 >= 0.1.1.2
 ```
 
 With GHC and cabal-install on your path, build and run the two executables.
@@ -24,12 +23,14 @@ cabal build exe:ollama-chat exe:ollama-chat-fixture
 
 The fixture checks the method, path, model, prompt, streaming flag, exit
 status and both output streams. It replays single success, HTTP 503,
-normal stream completion, intentional `Stop`, and `Continue` followed by
+malformed JSON after HTTP 200, normal stream completion, intentional
+`Stop`, and `Continue` followed by
 EOF before the terminal record. Its transcript is:
 
 ```text
 Hello!
 UnexpectedStatus 503 (ReceivedStatus 503)
+ProtocolFailed MalformedResponse (ReceivedStatus 200)
 Hello!
 Hel
 Stopped

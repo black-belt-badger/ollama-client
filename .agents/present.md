@@ -49,7 +49,7 @@ shipped in [PR #70](https://github.com/black-belt-badger/ollama-client/pull/70).
 [Structured output recipe](../docs/user/cookbook.md#decode-structured-output)
 
 Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.3.0`. All six
-Stack plans lock [API `9b4e5e97fd412a509f220952497641b76fb0780c`](https://github.com/black-belt-badger/ollama-api/tree/9b4e5e97fd412a509f220952497641b76fb0780c)
+Stack plans lock [API `0e9f2cc1b613c1b806aa20c5392ccca761a56210`](https://github.com/black-belt-badger/ollama-api/tree/0e9f2cc1b613c1b806aa20c5392ccca761a56210)
 for development and local archive verification. The API's historical
 [GitHub release `v0.1.2.0`](https://github.com/black-belt-badger/ollama-api/releases/tag/v0.1.2.0)
 points to earlier source at `7ae3f6960228edb0bfdff87c26614ed2937964bf`.
@@ -63,7 +63,7 @@ consumer. Check package contents, installed visibility, and Haddock and guide
 navigation. [Local verification](../CONTRIBUTING.md#local-verification)
 
 The [downstream Cabal quickstart](../examples/local-chat/README.md) and
-execution guides from Client #89 and #90 are pending delivery. The release
+execution guides from Client #89 and #90 landed in PR #92. The release
 verifier builds the quickstart against the registered packages and checks its
 offline transcript. Live local-model evidence is collected separately.
 
