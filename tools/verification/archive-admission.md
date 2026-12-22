@@ -149,3 +149,31 @@ under `/var/tmp/9rove-marek/ollama-archive-18-20/repair/`.
 | [#18](https://github.com/black-belt-badger/Arkalos/issues/18) | `arkalos-18.md` | File and header limits, member and expanded-byte boundaries, and measured release archives |
 | [#19](https://github.com/black-belt-badger/Arkalos/issues/19) | `arkalos-19.md` | Mode-only mutations, staging permissions, and installed commands |
 | [#20](https://github.com/black-belt-badger/Arkalos/issues/20) | `arkalos-20.md` | Parser and full-driver compressed limits, cleanup, and retained release artifacts |
+
+### Client snapshot replay receipt
+
+The full-driver snapshot repair was checked at
+`ed58e6762f1b28964fc46ccdaf0a5b0a9011fd59`. With the compiler, Stack
+root, and grammar probes above, the replay ran:
+
+```sh
+./tools/verify-release --archive-fixtures
+./tools/verify-release --candidate "$repair/client-inputs/compressed-over.tar.gz"
+./tools/verify-release --candidate "$repair/client-inputs/compressed-exact.tar.gz"
+```
+
+The fixture run passed. The full command refused the larger, valid gzip
+stream with exit status 1 and the compressed resource diagnostic.
+Inspection found no retained candidate, partial copy, or staged tree.
+The exact-limit run retained a byte-identical candidate with SHA-256
+`8f7644346636dee09e478748b6ca939e640e824e7dabcc7b9375dc1819fbec09`.
+Both 259-example runs passed with the grammar probes, and the full driver
+verified both source formats and ran the installed Cabal consumer and
+loopback quickstart. A separate `check-package check-hackage-docs` replay
+passed file and fragment checks over 14 pages.
+
+See `client-fixtures.log`, `client-over.log`, `client-exact.log`,
+`client-replay.log`, and `client-docs.log` in the repair evidence directory.
+`bash "$repair/replay-candidate-snapshot.sh" client` reruns the boundary
+checks and compares the retained snapshot. `REPLAY_RECEIPTS` can select
+a fresh output directory for another run.
