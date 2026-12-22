@@ -29,8 +29,8 @@ newtype Archive = Archive (Map.Map FilePath Member)
 
 againstReference :: FilePath -> FilePath -> IO Archive
 againstReference reference candidate = do
-  Archive expected <- readArchive 128 reference
-  actual@(Archive members) <- readArchive 128 candidate
+  Archive expected <- readArchive sourceFileLimit reference
+  actual@(Archive members) <- readArchive sourceFileLimit candidate
   checkInventory (Map.keysSet expected) (Map.keysSet members)
   forM_ (Map.toList expected) $ \(name, wanted) ->
     case (wanted, Map.lookup name members) of
@@ -45,7 +45,7 @@ againstReference reference candidate = do
 -- Derive the permitted directories from the exact list of package files.
 againstSource :: FilePath -> FilePath -> [FilePath] -> FilePath -> IO Archive
 againstSource root top paths candidate = do
-  actual@(Archive members) <- readArchive 128 candidate
+  actual@(Archive members) <- readArchive sourceFileLimit candidate
   let expected = Set.fromList (map (top </>) paths)
       directories = Set.fromList (concatMap parents (Set.toList expected))
   checkInventory expected (Set.fromList (fileNames actual))
@@ -63,7 +63,7 @@ againstSource root top paths candidate = do
 documentationTree :: FilePath -> FilePath -> IO Archive
 documentationTree top candidate = do
   -- Haddock includes more entries than the source distribution.
-  archive@(Archive members) <- readArchive 256 candidate
+  archive@(Archive members) <- readArchive documentationFileLimit candidate
   case Map.lookup top members of
     Just Directory -> pure ()
     _ -> fail ("Expected documentation root directory: " ++ top)
@@ -98,8 +98,14 @@ checkInventory expected actual = do
   require (Set.null extra) ("Unexpected archive paths: " ++ show (Set.toList extra))
   require (Set.null missing) ("Missing archive paths: " ++ show (Set.toList missing))
 
+sourceFileLimit, documentationFileLimit, maxExpandedBytes, maxMemberBytes :: Int
+sourceFileLimit = 128
+documentationFileLimit = 256
+maxExpandedBytes = 32 * 1024 * 1024
+maxMemberBytes = 16 * 1024 * 1024
+
 readArchive :: Int -> FilePath -> IO Archive
-readArchive maxMembers path = withBinaryFile path ReadMode $ \handle -> do
+readArchive maxFiles path = withBinaryFile path ReadMode $ \handle -> do
   let params = Zlib.defaultDecompressParams {Zlib.decompressAllMembers = True}
       invalid reason = fail ("Invalid gzip stream: " ++ path ++ ": " ++ reason)
       collect remaining chunks stream = case stream of
@@ -107,20 +113,23 @@ readArchive maxMembers path = withBinaryFile path ReadMode $ \handle -> do
           Bytes.hGetSome handle (32 * 1024) >>= supply >>= collect remaining chunks
         Zlib.DecompressOutputAvailable chunk next -> do
           let size = Bytes.length chunk
-          require (size <= remaining) "Oversized TAR archive"
+          require (size <= remaining) "Archive resource limit: expanded TAR exceeds 32 MiB"
           next >>= collect (remaining - size) (chunk : chunks)
         Zlib.DecompressStreamEnd unused
           | Bytes.null unused -> pure (Bytes.concat (reverse chunks))
           | otherwise -> invalid "data after the last gzip member"
         Zlib.DecompressStreamError err -> invalid (show err)
   -- Require gzip framing and check every trailer before interpreting tar.
-  bytes <- collect (32 * 1024 * 1024) [] (Zlib.decompressIO Zlib.gzipFormat params)
-  either fail pure (readTar maxMembers bytes)
+  bytes <- collect maxExpandedBytes [] (Zlib.decompressIO Zlib.gzipFormat params)
+  either fail pure (readTar maxFiles bytes)
 
 readTar :: Int -> Bytes.ByteString -> Either String Archive
-readTar maxMembers = go Map.empty
+readTar maxFiles = go maxFiles Map.empty
   where
-    go members bytes = do
+    -- Each accepted header inserts one distinct member. End markers and
+    -- zero padding consume the expanded-byte budget, but no header slots.
+    maxHeaders = 2 * maxFiles
+    go filesRemaining members bytes = do
       let (header, rest) = Bytes.splitAt 512 bytes
       ensure (Bytes.length header == 512) "Missing or incomplete TAR end marker or header"
       if zero header
@@ -139,7 +148,8 @@ readTar maxMembers = go Map.empty
           let field offset width = Bytes.take width (Bytes.drop offset header)
               kind = Bytes.index header 156
               directory = kind == 53
-          ensure (Map.size members < maxMembers) "Too many TAR archive members"
+          ensure (Map.size members < maxHeaders)
+            ("Archive resource limit: more than " ++ show maxHeaders ++ " TAR member headers")
           claimed <- octal "checksum" (field 148 8)
           let checksum = Bytes.foldl' (\total byte -> total + fromIntegral byte) (8 * 32)
                 (field 0 148 <> Bytes.drop 156 header)
@@ -148,17 +158,21 @@ readTar maxMembers = go Map.empty
                  ("mtime", 136, 12)] $ \(label, offset, width) ->
             validateMetadata label (field offset width)
           ensure (kind == 0 || kind == 48 || directory) ("Unexpected TAR member typeflag: " ++ show kind)
+          ensure (directory || filesRemaining > 0)
+            ("Archive resource limit: more than " ++ show maxFiles ++ " regular TAR files")
           name <- memberPath directory header
           ensure (Map.notMember name members) ("Duplicate archive path: " ++ name)
           size <- octal "member size" (field 124 12)
-          ensure (size <= 16 * 1024 * 1024) "Oversized TAR member"
+          ensure (size <= toInteger maxMemberBytes) "Archive resource limit: TAR member exceeds 16 MiB"
           ensure (not directory || size == 0) "TAR directory has data"
           let padded = 512 * ((fromIntegral size + 511) `div` 512)
               (payload, remaining) = Bytes.splitAt padded rest
               (contents, padding) = Bytes.splitAt (fromIntegral size) payload
           ensure (Bytes.length payload == padded) "Truncated TAR member payload"
           ensure (zero padding) "Nonzero TAR member padding"
-          go (Map.insert name (if directory then Directory else Regular contents) members) remaining
+          let member = if directory then Directory else Regular contents
+              remainingFiles = if directory then filesRemaining else filesRemaining - 1
+          go remainingFiles (Map.insert name member members) remaining
 
 memberPath :: Bool -> Bytes.ByteString -> Either String FilePath
 memberPath directory header = do

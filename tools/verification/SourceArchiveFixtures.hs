@@ -8,11 +8,11 @@ import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
 import Data.Bits (xor)
 import Data.List (isInfixOf)
-import SourceArchive (Archive, againstReference, againstSource, stageArchive)
+import SourceArchive (Archive, againstReference, againstSource, documentationTree, fileNames, stageArchive)
 import System.Directory
-  ( createDirectory, doesPathExist, getTemporaryDirectory, removePathForcibly )
+  ( createDirectory, createDirectoryIfMissing, doesPathExist, getTemporaryDirectory, removePathForcibly )
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeDirectory)
 import System.IO (IOMode (WriteMode), withBinaryFile)
 import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (std_out), StdStream (UseHandle), proc, withCreateProcess, waitForProcess)
@@ -57,16 +57,8 @@ archiveFixturesWith entryPoints = do
         actual <- Bytes.readFile (destination </> "package/README.md")
         unless (actual == contents) (fail "Valid archive did not stage the expected bytes")
 
-    let reject label diagnostic = forM_ checkers $ \verify -> do
-          let destination = work </> "rejected"
-          result <- try (verify candidate destination)
-          case result of
-            Left exception
-              | diagnostic `isInfixOf` show (exception :: IOException) -> pure ()
-              | otherwise -> fail (label ++ ": unexpected error: " ++ show exception)
-            Right _ -> fail (label ++ ": accepted malformed archive")
-          exists <- doesPathExist destination
-          when exists (fail (label ++ ": staged a rejected archive"))
+    let reject label diagnostic = forM_ checkers $ \verify ->
+          rejectArchive (verify candidate (work </> "rejected")) (work </> "rejected") label diagnostic
     -- The same ordinary tar in another compression format must fail before staging.
     Lazy.writeFile candidate (Zlib.compress (Lazy.fromStrict (members <> end)))
     reject "zlib format" "Invalid gzip stream"
@@ -103,7 +95,74 @@ archiveFixturesWith entryPoints = do
     forM_ rawCases $ \(label, bytes, diagnostic) -> do
       writeTar candidate bytes
       reject label diagnostic
+    budgetFixtures work (writeTar candidate) candidate
     putStrLn "Archive fixtures passed"
+
+budgetFixtures :: FilePath -> (Bytes.ByteString -> IO ()) -> FilePath -> IO ()
+budgetFixtures work writeTar candidate = do
+  let destination = work </> "budget-stage"
+      end = Bytes.replicate 1024 0
+      root = tarHeader "package/" '5' 0
+      paths = ["d" ++ show n </> "file" | n <- [1 :: Int .. 257]]
+      emptyFiles = map (\path -> regular ("package" </> path) Bytes.empty) paths
+      directories = map (\path -> tarHeader ("package" </> takeDirectory path ++ "/") '5' 0) paths
+      docs = documentationTree "package"
+      accept verify count = do
+        archive <- verify candidate
+        unless (length (fileNames archive) == count) (fail "Unexpected boundary file count")
+        createDirectory destination
+        void (stageArchive destination archive)
+        removePathForcibly destination
+      reject verify = rejectArchive (stageVerified verify candidate destination) destination
+      source = againstSource work "package" (take 128 paths)
+  forM_ (take 128 paths) $ \path -> do
+    createDirectoryIfMissing True (takeDirectory (work </> path))
+    Bytes.writeFile (work </> path) Bytes.empty
+  let files = Bytes.concat (take 128 emptyFiles)
+      parentsAtLimit = root <> Bytes.concat (take 127 directories)
+  writeTar (files <> end)
+  accept source 128
+  writeTar (parentsAtLimit <> files <> end)
+  accept source 128
+  writeTar (parentsAtLimit <> directories !! 127 <> files <> end)
+  reject source "source headers over limit with identical files" "Archive resource limit: more than 256 TAR member headers"
+  writeTar (Bytes.concat (take 129 emptyFiles) <> end)
+  reject source "source files over limit" "Archive resource limit: more than 128 regular TAR files"
+
+  let docFiles = Bytes.concat (take 256 emptyFiles)
+      docParents = root <> Bytes.concat (take 255 directories)
+  writeTar (docParents <> docFiles <> end)
+  accept docs 256
+  writeTar (docParents <> directories !! 255 <> docFiles <> end)
+  reject docs "documentation headers over limit" "Archive resource limit: more than 512 TAR member headers"
+  writeTar (root <> Bytes.concat emptyFiles <> end)
+  reject docs "documentation files over limit" "Archive resource limit: more than 256 regular TAR files"
+
+  let large = Bytes.replicate (16 * 1024 * 1024) 0
+      largeArchive = root <> regular "package/large" large <> end
+      expanded = largeArchive <> Bytes.replicate (32 * 1024 * 1024 - Bytes.length largeArchive) 0
+      largeSource = againstSource work "package" ["large"]
+      both = [largeSource, docs]
+  Bytes.writeFile (work </> "large") large
+  writeTar largeArchive
+  forM_ both (`accept` 1)
+  writeTar (root <> regular "package/large" (Bytes.snoc large 0) <> end)
+  forM_ both $ \verify -> reject verify "member bytes over limit" "Archive resource limit: TAR member exceeds 16 MiB"
+  writeTar expanded
+  forM_ both (`accept` 1)
+  writeTar (Bytes.snoc expanded 0)
+  forM_ both $ \verify -> reject verify "expanded TAR over limit" "Archive resource limit: expanded TAR exceeds 32 MiB"
+
+rejectArchive :: IO () -> FilePath -> String -> String -> IO ()
+rejectArchive verify destination label diagnostic = do
+  result <- try verify
+  case result of
+    Left exception
+      | diagnostic `isInfixOf` show (exception :: IOException) -> pure ()
+      | otherwise -> fail (label ++ ": unexpected error: " ++ show exception)
+    Right _ -> fail (label ++ ": accepted invalid archive")
+  exists <- doesPathExist destination
+  when exists (fail (label ++ ": staged a rejected archive"))
 
 stageVerified :: (FilePath -> IO Archive) -> FilePath -> FilePath -> IO ()
 stageVerified verify candidate destination = do

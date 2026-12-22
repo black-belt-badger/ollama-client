@@ -105,6 +105,26 @@ Set both variables to the printed path before running the verifier. CI
 enables these checks on the default GHC job for proposed merges and main
 pushes. Other jobs and offline runs report the optional probes as pending.
 
+### Archive admission limits
+
+Source archives may contain up to 128 regular files and 256 total TAR
+member headers. Documentation archives may contain up to 256 regular files
+and 512 total member headers. Every explicit directory uses a header slot.
+The separate file and header budgets leave room for parent entries produced
+by packaging tools while bounding the work on directory-heavy inputs.
+A source archive with 128 files can pass with or without explicit parents.
+The same inventory with more than 256 total headers is refused even when
+every directory is an expected parent. Source inventory checks still compare
+the expected regular paths and bytes and reject unexpected directories.
+
+Both formats accept up to 16 MiB per member and 32 MiB for the expanded TAR
+stream, including headers, member padding, end markers and final zero
+padding. A MiB is 1,048,576 bytes. The byte caps bound memory even for
+compressible inputs. TAR end markers and zero padding use no member header
+slots. Each limit is inclusive. Resource refusals start with
+`Archive resource limit`. Inventory, type, content and malformed input
+checks have their own diagnostics.
+
 ## Reproduce a CI job
 
 CI on Ubuntu 24.04 runs six locked plans on the exact PR head and GitHub's
