@@ -19,4 +19,4 @@ extra-deps:
   - tls-2.6.5
   - unordered-containers-0.2.21.1
   - git: https://github.com/black-belt-badger/ollama-api.git
-    commit: 0e9f2cc1b613c1b806aa20c5392ccca761a56210
+    commit: 6056917da24d94d4749ff9635f45e086951e7006
