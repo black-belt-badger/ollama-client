@@ -506,6 +506,24 @@ spec = do
         localAt port >>= \cfg -> Client.withClient cfg $ \client -> fixtureModel >>= \model ->
           Examples.ask client model >>= shouldFail Client.TransportFailed Client.OpenThroughHeaders Client.Unknown
       readIORef count `shouldReturn` 1
+    it "uses the final status after consecutive interim headers and rejects upgrades" $ do
+      forM_ [200, 429, 101] $ \status -> do
+        count <- newIORef (0 :: Int)
+        withHttp (\peer -> do
+            _ <- readRequest peer
+            modifyIORef' count (+ 1)
+            transmit peer "HTTP/1.1 102 Processing\r\nX-Progress: first\r\n\r\nHTTP/1.1 199 Other\r\n\r\n"
+            sendResponse peer status helloFixture) $ \port -> localAt port >>= \cfg ->
+          Client.withClient cfg $ \client -> do
+            model <- fixtureModel
+            result <- Examples.ask client model
+            if status == 200 then result `shouldBe` Right "Hello!"
+              else shouldFail (Client.UnexpectedStatus status) Client.OpenThroughHeaders (Client.ReceivedStatus status) result
+        readIORef count `shouldReturn` 1
+    it "reports unknown dispatch outcome if EOF follows interim headers" $
+      withHttp (\peer -> readRequest peer >> sendHeaders peer 102 []) $ \port ->
+        localAt port >>= \cfg -> Client.withClient cfg $ \client ->
+          Client.runSingle client prepareRoot >>= shouldFail Client.TransportFailed Client.OpenThroughHeaders Client.Unknown
     it "distinctly reports open, read-idle and earlier overall deadlines" $ do
       let headerBlock peer = readRequest peer >> waitForClose peer
           bodyBlock peer = do
@@ -517,6 +535,9 @@ spec = do
             Client.withClient cfg $ \client ->
               Client.runSingle client prepareRoot >>= shouldFail (Client.TimedOut category) phase remote
       check headerBlock Client.defaultLimits { Client.headersTimeoutMicros = 200000 }
+        Client.HeadersDeadline Client.OpenThroughHeaders Client.Unknown
+      check (\peer -> readRequest peer >> sendHeaders peer 102 [] >> waitForClose peer)
+        Client.defaultLimits { Client.headersTimeoutMicros = 200000 }
         Client.HeadersDeadline Client.OpenThroughHeaders Client.Unknown
       check bodyBlock Client.defaultLimits { Client.readIdleTimeoutMicros = 200000 }
         Client.ReadIdleDeadline Client.ReadBody (Client.ReceivedStatus 200)

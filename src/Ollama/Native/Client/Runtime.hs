@@ -360,10 +360,24 @@ withResponse resources invocation request use = mask $ \restore -> do
       open = do
         writeIORef (outcome invocation) Unknown
         response <- atPhase invocation OpenThroughHeaders TransportFailed
-          (HTTP.responseOpen request (manager resources))
+          (HTTP.responseOpen request mgr >>= awaitFinal)
         writeIORef acquired (Just response)
         writeIORef (outcome invocation) (ReceivedStatus (responseCode response))
         pure response
+      mgr = manager resources
+      -- http-client handles 100 and 103 internally. Other interim statuses
+      -- have no body, so its pool has already released its view of the socket.
+      -- The invocation owns the physical connection, including unread bytes.
+      awaitFinal response
+        | code >= 100 && code < 200 && code /= 101 = do
+            HTTP.responseClose response
+            connection <- readIORef physical >>= maybe
+              (throwIO (userError "missing connection after informational response")) pure
+            HTTPInternal.getResponse (HTTPInternal.mMaxHeaderLength mgr)
+              (HTTPInternal.mMaxNumberHeaders mgr) Nothing request
+              (HTTPInternal.dummyManaged connection) Nothing >>= awaitFinal
+        | otherwise = pure response
+        where code = responseCode response
       limits = clientLimits (config resources)
       close release = do
         _ <- recordCleanup invocation ResponseRelease release
