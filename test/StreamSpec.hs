@@ -93,9 +93,27 @@ spec = do
         Examples.settle client input (const (pure Client.Continue))
           (pure . evalCount . chatMetrics) `shouldReturn` Right (Client.Completed (Just 2))
         fmap (fmap isStopped) (Examples.stopEarly client input) `shouldReturn` Right True
+    it "delivers progress and terminal once in both stream interfaces after informational headers" $
+      withHttp (\peer -> do
+          _ <- readRequest peer
+          sendHeaders peer 103 []
+          sendHeaders peer 102 []
+          sendResponse peer 200 (chatProgressFixture <> "\n" <> chatTerminalFixture <> "\n")) $ \port ->
+        localAt port >>= \cfg -> Client.withClient cfg $ \client -> do
+          input <- helloInput <$> fixtureModel
+          events <- newIORef []
+          let progress part = modifyIORef' events (++ [chatContent part]) >> pure Client.Continue
+          direct <- Examples.live client input progress >>= checked "final stream status"
+          case direct of
+            Client.Completed reply -> chatContent (finalMessage reply) `shouldBe` "lo!"
+            Client.Stopped -> expectationFailure "stream stopped"
+          Examples.settle client input progress (\reply -> modifyIORef' events (++ [chatContent (finalMessage reply)]))
+            `shouldReturn` Right (Client.Completed ())
+          readIORef events `shouldReturn` ["Hel", "Hel", "lo!"]
     it "skips callbacks for an unexpected status and leaves its payload unread" $
       withHttp (\peer -> do
           _ <- readRequest peer
+          sendHeaders peer 102 []
           sendHeaders peer 401 [("Content-Length", "100")]
           waitForClose peer) $ \port -> localAt port >>= \cfg -> Client.withClient cfg $ \client -> do
         input <- helloInput <$> fixtureModel

@@ -51,6 +51,17 @@ spec = describe "digest-verified uploads" $ do
           replicate 2 (Just (BS.pack (map (fromIntegral . fromEnum) (show (BS.length bytes)))))
         BS.readFile file `shouldReturn` bytes
 
+  it "awaits final upload confirmation or rejection after 102 without replay" $ do
+    digest <- digestFor "abc"
+    forM_ [201, 429] $ \status -> do
+      captured <- newIORef []
+      withHttp (\peer -> observe captured peer >> sendHeaders peer 102 [] >> sendResponse peer status "") $ \port ->
+        localAt port >>= \cfg -> Client.withClient cfg $ \client -> do
+          result <- Examples.sendBytes client digest "abc"
+          if status == 201 then result `shouldBe` Right BlobCreated
+            else shouldFail (Client.UnexpectedStatus 429) Client.OpenThroughHeaders (Client.ReceivedStatus 429) result
+      map wireBody <$> readIORef captured `shouldReturn` ["abc"]
+
   it "rejects bad digests, missing and nonregular sources, and one byte over before dispatch" $
     withSystemTempDirectory "ollama-upload" $ \directory -> do
       let file = directory </> "private-source-sentinel"
