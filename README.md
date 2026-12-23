@@ -4,15 +4,17 @@ Execute native Ollama operations from Haskell. The [ollama-api](https://github.c
 package prepares requests and decodes replies. This library supplies scoped
 HTTP and TLS, credential routing, streamed callbacks and verified blob uploads.
 
-- [User manual](docs/user/README.md)
-- [Run Chat offline](docs/user/public-client-guide.md#run-chat-offline) with the [complete Cabal app](examples/local-chat/README.md).
-- [Configure a live server](docs/user/public-client-guide.md#configure-a-live-server), [stream an answer](docs/user/cookbook.md#stream-an-answer) and [handle typed failures](docs/user/cookbook.md#handle-typed-failures).
-- [Documentation index](docs/README.md) and [contributor workflow](CONTRIBUTING.md).
+To read the manual offline, open `docs/user/README.md` in the unpacked source archive.
+
+- [User manual](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/docs/user/README.md)
+- [Run Chat offline](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/docs/user/public-client-guide.md#run-chat-offline) with the [complete Cabal app](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/examples/local-chat/README.md).
+- [Configure a live server](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/docs/user/public-client-guide.md#configure-a-live-server), [stream an answer](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/docs/user/cookbook.md#stream-an-answer) and [handle typed failures](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/docs/user/cookbook.md#handle-typed-failures).
+- [Documentation index](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/docs/README.md) and [contributor workflow](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/CONTRIBUTING.md).
 
 ## Verified compiler compatibility
 
 Client CI covers Linux with locked Stack plans for GHC 9.2.8, 9.4.8, 9.6.7,
 9.8.4, 9.10.3 and 9.12.4. The default development plan uses GHC 9.10.3.
-See [present](.agents/present.md) for the tested baseline and release status.
+See [present](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/.agents/present.md) for the tested baseline and release status.
 
-[Development changelog](CHANGELOG.md) · [Security reporting](SECURITY.md) · [MIT licence](LICENSE)
+[Development changelog](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/CHANGELOG.md) · [Security reporting](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/SECURITY.md) · [MIT licence](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/LICENSE)

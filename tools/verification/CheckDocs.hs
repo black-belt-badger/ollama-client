@@ -165,6 +165,9 @@ readerLinks =
                 "../../" ++ examples, "../../" ++ structuredExample, "../../" ++ appFixture])
   ]
 
+readmeBase :: String
+readmeBase = "https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/"
+
 checkDocs :: FilePath -> [FilePath] -> IO ()
 checkDocs root docs = do
   forM_ ["CLAUDE.md", "GEMINI.md"] $ \name -> do
@@ -174,7 +177,7 @@ checkDocs root docs = do
   let requiredLinks = Map.fromList $
         [ (".github/copilot-instructions.md", ["../AGENTS.md", "../.agents/HARNESS.md"])
         , ("AGENTS.md", [".agents/HARNESS.md", ".agents/present.md"])
-        , ("README.md", [manual, guide ++ "#run-chat-offline"])
+        , ("README.md", map (readmeBase ++) [manual, guide ++ "#run-chat-offline"])
         ] ++ readerLinks
   forM_ (Map.keys requiredLinks) $ \name -> require (name `elem` docs) ("Missing reader page: " ++ name)
   forM_ docs $ \name -> do
@@ -192,7 +195,12 @@ checkTargets root name targets = forM_ targets $ \link -> do
   let (linkPath, fragment) = break (== '#') link
       (path, _) = break (== '?') linkPath
   external <- isExternalLink path
-  unless external (checkLocalLink root name link path fragment)
+  case stripPrefix readmeBase path of
+    Just local | name == "README.md" -> checkLocalLink root name link local fragment
+    _ -> unless external $ do
+      checkLocalLink root name link path fragment
+      when (name == "README.md" && not (null path)) $
+        die ("Relative file link on Hackage: " ++ link)
 
 checkLocalLink :: FilePath -> FilePath -> String -> String -> String -> IO ()
 checkLocalLink root name link rawPath fragmentRaw = do
@@ -549,6 +557,10 @@ docFixtures checker = do
       (result, stdout, stderr) <- run
       require (result /= ExitSuccess && diagnostic `isInfixOf` (stdout ++ stderr))
         ("Expected " ++ diagnostic ++ " for " ++ source ++ ": " ++ stdout ++ stderr)
+    writeFile (scratch </> "README.md") "[Guide](target.md)"
+    (status, output, errors) <- readProcessWithExitCode checker ["doc-fixture", scratch, "README.md"] ""
+    require (status /= ExitSuccess && "Relative file link on Hackage" `isInfixOf` (output ++ errors))
+      "Expected a relative README file link to fail even when the file exists"
     renderedFixtures checker scratch
     putStrLn "Documentation link fixtures passed"
 
