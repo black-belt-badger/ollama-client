@@ -64,6 +64,10 @@ extraction. In a validated staging tree it repairs generated instance links and
 omits the private Cabal Paths source page, which embeds local installation
 directories. It checks every repacked member for machine-local paths and
 verifies the file and fragment links in a fresh extraction.
+Use the same Setup-based verifier for repeat builds. A standalone Cabal
+Haddock run can change the synopsis, interface unit and local identifiers.
+The verifier keeps type source links at the declaration and gives the
+constructor its own fragment before normalizing archive metadata.
 The checked tarball is under `cabal/hackage-docs/` in the evidence directory.
 
 Edit the user guides in Markdown and regenerate their bundled HTML with
