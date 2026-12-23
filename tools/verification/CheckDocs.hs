@@ -349,6 +349,7 @@ prepareHackageDocs raw output locks = do
     withStagedDocs raw staging $ \root files -> do
       when (generatedPathsPage `elem` files) (removeFile (root </> generatedPathsPage))
       repairHaddock root
+      repairSourceAnchors (root </> "src")
     -- Staging and HTML repair create fresh timestamps and inherit local ownership.
     callProcess "tar"
       [ "--format=ustar", "--sort=name", "--mtime=@0"
@@ -371,6 +372,34 @@ hiddenAttributions = map ("Ollama.Native.Client." ++) ["Config", "Runtime", "Str
 
 modulePage :: String -> FilePath
 modulePage name = map (\c -> if c == '.' then '-' else c) name ++ ".html"
+
+-- Haddock assigns a type and its same-named constructor the same source
+-- fragment. Keep existing inbound links on the declaration and retarget
+-- the constructor's own link. Preserve all unrelated markup byte for byte.
+repairSourceAnchors :: FilePath -> IO ()
+repairSourceAnchors directory = do
+  pages <- listDirectory directory
+  forM_ pages $ \file -> when (takeExtension file == ".html") $ do
+    let path = directory </> file
+    original <- BS8.readFile path
+    let repaired = BS8.concat (rewrite file Set.empty original)
+    when (original /= repaired) (BS8.writeFile path repaired)
+  where
+    marker = "<span id=\""
+    rewrite file seen input =
+      case BS8.breakSubstring marker input of
+        (before, rest) | BS8.null rest -> [before]
+        (before, rest) ->
+          let (key, suffix) = BS8.break (== '"') (BS8.drop (BS8.length marker) rest)
+              link = "\"><span class=\"annot\"><a href=\"" <> BS8.pack file <> "#"
+              (target, after)
+                | Set.member key seen = (key <> "-constructor", redirect link key suffix)
+                | otherwise = (key, suffix)
+          in before : marker : target : rewrite file (Set.insert key seen) after
+    redirect link key suffix =
+      case BS8.stripPrefix (link <> key <> "\"") suffix of
+        Just trailing -> link <> key <> "-constructor\"" <> trailing
+        Nothing -> suffix
 
 -- Haddock 2.31 links instance provenance to module pages even when the archive
 -- only includes the corresponding highlighted source. Keep all other HTML.

@@ -49,7 +49,7 @@ shipped in [PR #70](https://github.com/black-belt-badger/ollama-client/pull/70).
 [Structured output recipe](../docs/user/cookbook.md#decode-structured-output)
 
 Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.3.0`. All six
-Stack plans lock [API `6056917da24d94d4749ff9635f45e086951e7006`](https://github.com/black-belt-badger/ollama-api/tree/6056917da24d94d4749ff9635f45e086951e7006)
+Stack plans lock [API `444d0eaa0ebc7ccc7e1ac2a856636743a1817797`](https://github.com/black-belt-badger/ollama-api/tree/444d0eaa0ebc7ccc7e1ac2a856636743a1817797)
 for development and local archive verification. The API's historical
 [GitHub release `v0.1.2.0`](https://github.com/black-belt-badger/ollama-api/releases/tag/v0.1.2.0)
 points to earlier source at `7ae3f6960228edb0bfdff87c26614ed2937964bf`.
