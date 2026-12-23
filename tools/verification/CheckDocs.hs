@@ -346,7 +346,9 @@ prepareHackageDocs raw output locks = do
         filename = hackageRoot ++ ".tar.gz"
         repaired = work </> filename
     createDirectory staging
-    withStagedDocs raw staging $ \root _ -> repairHaddock root
+    withStagedDocs raw staging $ \root files -> do
+      when (generatedPathsPage `elem` files) (removeFile (root </> generatedPathsPage))
+      repairHaddock root
     -- Staging and HTML repair create fresh timestamps and inherit local ownership.
     callProcess "tar"
       [ "--format=ustar", "--sort=name", "--mtime=@0"
@@ -420,8 +422,34 @@ repairInstanceAnchors html = case splitBytes details html of
       in "<p class=\"src\" id=\"" <> anchor <> "\"><a href=\"#" <> anchor <>
          BS.intercalate ("\"#" <> anchor <> "\"") (splitBytes original declaration) <> rest
 
+-- Cabal generates this private module with the installation directories of
+-- the machine building the docs. Incoming links must pass the normal link
+-- check against the retained files after we omit its source page.
+generatedPathsPage :: FilePath
+generatedPathsPage = "src/Paths_ollama_client.html"
+
+checkPortable :: FilePath -> BS.ByteString -> IO ()
+checkPortable member bytes =
+  require (not (any (`BS.isInfixOf` folded) roots || any localUrl (drop 1 urls)))
+    ("Machine-local path in Haddock member: " ++ member)
+  where
+    folded = BS8.map toLower bytes
+    roots = ["/home/", "/users/", "/root/", "/tmp/", "/private/var/folders/",
+             "/workspace/", "/workspaces/", "/.codex/worktrees/", "/.stack-work/",
+             ":\\users\\", ":\\temp\\", "\\appdata\\local\\temp\\"]
+    urls = splitBytes "file:/" folded
+    -- Haddock's JavaScript help quotes the bare "file://" scheme. Only a
+    -- following path or authority makes that example a local resource URL.
+    localUrl suffix = case BS8.uncons suffix of
+      Just ('/', rest) -> case BS8.uncons rest of
+        Just (c, _) -> c `notElem` (" \t\n\r\"'<>`)" :: String)
+        Nothing -> False
+      _ -> True
+
 checkHackageLinks :: String -> FilePath -> [FilePath] -> IO ()
 checkHackageLinks apiRevision root files = do
+  require (generatedPathsPage `notElem` files) "Unexpected generated Paths source page"
+  forM_ files $ \file -> BS.readFile (root </> file) >>= checkPortable file
   indexLinks <- htmlTargets <$> readUtf8 (root </> "doc-index.html")
   require (any ((== haddockPage) . takeWhile (/= '#')) indexLinks)
     "Missing Client module link in Hackage Haddock index"
@@ -429,6 +457,11 @@ checkHackageLinks apiRevision root files = do
     require (modulePage hidden `notElem` files) ("Unexpected hidden Haddock module page: " ++ hidden)
   pages <- forM (filter ((== ".html") . takeExtension) files) $ \page -> do
     tags <- parseTags <$> readUtf8 (root </> page)
+    -- Highlighted source can divide a visible path across tags, and HTML
+    -- entities can encode either text or attribute values.
+    checkPortable page (Encoding.encodeUtf8 (Text.pack (concat [t | TagText t <- tags])))
+    forM_ [v | TagOpen _ attrs <- tags, (_, v) <- attrs] $
+      checkPortable page . Encoding.encodeUtf8 . Text.pack
     let targets = Set.fromList
           [value | TagOpen name attrs <- tags, (key, value) <- attrs,
             (name, key) `elem` [("a", "href"), ("link", "href"), ("script", "src"), ("img", "src")]]
@@ -558,12 +591,29 @@ hackageFixtures checker root moduleHtml = do
     createDirectoryIfMissing True (takeDirectory (tree </> file))
     copyFile (root </> file) (tree </> file)
   writeFile (tree </> source) "<p>Config source</p>"
+  writeFile (tree </> generatedPathsPage) "<p>/var/tmp/local-build</p>"
   copyFile (tree </> "index.html") (tree </> "doc-index.html")
   writeFile page broken
   pack
-  run ["check-hackage-docs", raw, lock] >>= rejected (modulePage hidden)
+  run ["check-hackage-docs", raw, lock] >>= rejected "Unexpected generated Paths source page"
   run ["prepare-hackage-docs", raw, output, lock, otherLock] >>= rejected "single API revision across the Stack locks"
   empty
+  writeFile page (broken ++ "<a href=\"" ++ generatedPathsPage ++ "\">generated</a>")
+  pack
+  prepare >>= rejected generatedPathsPage
+  empty
+  writeFile page broken
+  forM_ [("extra.bin", "prefix\NUL/home/build-user/secret"),
+         ("extra.bin", "C:\\Users\\fixture\\build"),
+         ("extra.js", "const value = 'FiLe:///private/build';"),
+         ("extra.html", "<span>/tm</span><span>p/secret</span>"),
+         ("extra.html", "<div title='/&#x68;ome/build-user'>help</div>")] $ \(name, content) -> do
+    BS8.writeFile (tree </> name) content
+    pack
+    prepare >>= rejected ("Machine-local path in Haddock member: " ++ name)
+    empty
+    removeFile (tree </> name)
+  BS8.writeFile (tree </> "help.js") "help('file://')"
   writeFile page (broken ++ "<a href=\"#absent\">broken</a>")
   pack
   prepare >>= rejected "#absent"

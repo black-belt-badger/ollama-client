@@ -60,8 +60,10 @@ probes for installed hidden modules. It also builds the downstream Cabal Chat
 app and checks its loopback transcript against the installed package.
 
 The default GHC run also generates Hackage-format Haddock from the Cabal source
-extraction. It repairs generated instance links in a validated staging tree,
-then verifies file and fragment links in the extracted documentation archive.
+extraction. In a validated staging tree it repairs generated instance links and
+omits the private Cabal Paths source page, which embeds local installation
+directories. It checks every repacked member for machine-local paths and
+verifies the file and fragment links in a fresh extraction.
 The checked tarball is under `cabal/hackage-docs/` in the evidence directory.
 
 Edit the user guides in Markdown and regenerate their bundled HTML with
