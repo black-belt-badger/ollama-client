@@ -52,7 +52,7 @@ packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
 
 **From Git checkouts.** Run `cabal sdist --ignore-project` separately
 from the Client checkout and from
-[the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/6056917da24d94d4749ff9635f45e086951e7006).
+[the API revision selected by the Client plans](https://github.com/black-belt-badger/ollama-api/tree/444d0eaa0ebc7ccc7e1ac2a856636743a1817797).
 Use those archives in the preceding setup. Record the source revision of
 each archive you test because the same package version can appear in
 different development snapshots.
