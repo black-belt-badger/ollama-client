@@ -430,12 +430,14 @@ generatedPathsPage = "src/Paths_ollama_client.html"
 
 checkPortable :: FilePath -> BS.ByteString -> IO ()
 checkPortable member bytes =
-  require (not (any (`BS.isInfixOf` bytes) roots || any localUrl (drop 1 urls)))
+  require (not (any (`BS.isInfixOf` folded) roots || any localUrl (drop 1 urls)))
     ("Machine-local path in Haddock member: " ++ member)
   where
-    roots = ["/home/", "/Users/", "/root/", "/tmp/", "/private/var/folders/",
-             "/workspace/", "/workspaces/", "/.codex/worktrees/", "/.stack-work/"]
-    urls = splitBytes "file:/" (BS8.map toLower bytes)
+    folded = BS8.map toLower bytes
+    roots = ["/home/", "/users/", "/root/", "/tmp/", "/private/var/folders/",
+             "/workspace/", "/workspaces/", "/.codex/worktrees/", "/.stack-work/",
+             ":\\users\\", ":\\temp\\", "\\appdata\\local\\temp\\"]
+    urls = splitBytes "file:/" folded
     -- Haddock's JavaScript help quotes the bare "file://" scheme. Only a
     -- following path or authority makes that example a local resource URL.
     localUrl suffix = case BS8.uncons suffix of
@@ -602,6 +604,7 @@ hackageFixtures checker root moduleHtml = do
   empty
   writeFile page broken
   forM_ [("extra.bin", "prefix\NUL/home/build-user/secret"),
+         ("extra.bin", "C:\\Users\\fixture\\build"),
          ("extra.js", "const value = 'FiLe:///private/build';"),
          ("extra.html", "<span>/tm</span><span>p/secret</span>"),
          ("extra.html", "<div title='/&#x68;ome/build-user'>help</div>")] $ \(name, content) -> do
