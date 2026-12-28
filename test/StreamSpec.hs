@@ -27,9 +27,21 @@ spec :: Spec
 spec = do
   describe "controlled stream reader" $ do
     it "stops before inspecting buffered terminal, malformed and oversized records" $ do
-      let extra = chatTerminalFixture <> "\ninvalid\n" <> BS.replicate 513 32 <> "\n"
-      controlled 128 [chatProgressFixture <> "\n" <> extra] (const (pure Client.Stop))
-        (const (fail "terminal handler entered after Stop" :: IO ())) `shouldReturn` Right Client.Stopped
+      let pair = chatProgressFixture <> "\n" <> chatTerminalFixture <> "\n"
+          stop = const (pure Client.Stop)
+          unexpected = const (fail "terminal handler entered after Stop" :: IO ())
+      controlledReads 1 128 [pair, "invalid\n"] stop unexpected `shouldReturn` Right Client.Stopped
+      controlled 128 [pair <> "invalid\n" <> BS.replicate 513 32 <> "\n"] stop unexpected
+        `shouldReturn` Right Client.Stopped
+    it "rejects malformed input before a terminal but ignores it after completion" $ do
+      let malformed = "{invalid}\n"
+          terminal = chatTerminalFixture <> "\n"
+          progress = const (fail "unexpected progress")
+      controlledReads 1 128 [malformed <> terminal, terminal] progress
+        (const (fail "unexpected terminal" :: IO ()))
+        >>= shouldFail (Client.ProtocolFailed Client.MalformedResponse) Client.DecodeBody Client.Unsent
+      controlledReads 1 128 [terminal <> malformed, terminal] progress (pure . chatContent . finalMessage)
+        `shouldReturn` Right (Client.Completed "lo!")
     it "delivers a terminal-only stream once and ignores a duplicate and invalid tail" $ do
       terminals <- newIORef (0 :: Int)
       controlled 128 [chatTerminalFixture <> "\n" <> chatTerminalFixture <> "\n" <> "{invalid}\n"]
@@ -199,16 +211,22 @@ repartition cuts bytes = case cuts of
 
 controlled :: Int -> [ByteString] -> (ChatPart -> IO Client.StreamControl)
   -> (ChatFinal -> IO a) -> IO (Either Client.ClientError (Client.StreamResult a))
-controlled bytes chunks onPart onFinal = do
+controlled bytes chunks = controlledReads (length chunks) bytes chunks
+
+controlledReads :: Int -> Int -> [ByteString] -> (ChatPart -> IO Client.StreamControl)
+  -> (ChatFinal -> IO a) -> IO (Either Client.ClientError (Client.StreamResult a))
+controlledReads expectedReads bytes chunks onPart onFinal = do
   limit <- require "positive frame size" (positiveByteCount bytes)
-  source <- newIORef chunks
+  source <- newIORef (0, chunks)
   model <- fixtureModel
   decode <- checked "stream response" $ streamResponse (prepareChatStream ConfiguredServer (helloInput model)) 200
-  let next = atomicModifyIORef' source (\remaining -> case remaining of
-        [] -> ([], Nothing)
-        chunk:tail' -> (tail', Just chunk)) >>= require "extra reader call"
-  Client.withClient Client.localConfig $ \client ->
+  let next = atomicModifyIORef' source (\(count, remaining) -> case remaining of
+        [] -> ((count + 1, []), Nothing)
+        chunk:tail' -> ((count + 1, tail'), Just chunk)) >>= require "extra reader call"
+  result <- Client.withClient Client.localConfig $ \client ->
     runInvocation client (\_ invocation -> readRecords invocation limit decode next onPart onFinal)
+  fst <$> readIORef source `shouldReturn` expectedReads
+  pure result
 
 withStream :: (Peer -> IO ()) -> (Client.Client -> Network.Socket.PortNumber -> IO a) -> IO a
 withStream peerAction action = withHttp (\peer -> do
