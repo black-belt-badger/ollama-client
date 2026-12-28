@@ -72,6 +72,10 @@ Run the seeded checkout and extracted tests and the independent installed
 consumer. Check package contents, installed visibility, and Haddock and guide
 navigation. [Local verification](../CONTRIBUTING.md#local-verification)
 
+The [stream reader check](../CONTRIBUTING.md#check-the-stream-reader-model)
+explores bounded record histories in Quint and TLC. Keep the buffered
+terminal fault detectable and replay the controlled Haskell reader examples.
+
 The [downstream Cabal quickstart](../examples/local-chat/README.md) and
 execution guides from Client #89 and #90 landed in PR #92. The release
 verifier builds the quickstart against the registered packages and checks its
