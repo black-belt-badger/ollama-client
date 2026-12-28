@@ -112,3 +112,15 @@ greater because the converter uses a fixed digit budget. Later probes showed
 that the converter also drops zeros for small one-sided bounds. For example,
 it admitted 110 for a minimum of 1010 and excluded 1010. Client now rejects
 all one-sided integer bounds before dispatch.
+
+## First Hackage release
+
+[Client #45](https://github.com/black-belt-badger/ollama-client/issues/45#issuecomment-8000079908)
+superseded the pre-release availability check. The annotated tag
+[`v0.1.0.0`](https://github.com/black-belt-badger/ollama-client/tree/v0.1.0.0)
+identifies commit [`5ae4cdf13c9db6b8bcf633b700b58c2f6c2d4728`](https://github.com/black-belt-badger/ollama-client/commit/5ae4cdf13c9db6b8bcf633b700b58c2f6c2d4728).
+The [published source](https://hackage.haskell.org/package/ollama-client-0.1.0.0/ollama-client-0.1.0.0.tar.gz)
+has SHA-256 `edac0535f44b612b598120916f911c9de9d4bbbf6c1ad810a0856437e94272dd`.
+The [documentation follow-up](https://github.com/black-belt-badger/ollama-client/issues/45#issuecomment-8000295887)
+confirmed the permanent Haddock. Later checkouts can retain this version
+while producing different archives.

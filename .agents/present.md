@@ -1,7 +1,23 @@
 # Present
 
-Integration baseline: Client
-[`a42f442e8ab5d15edf90c28dab2a04b889da3c19`](https://github.com/black-belt-badger/ollama-client/commit/a42f442e8ab5d15edf90c28dab2a04b889da3c19).
+## Published Client and API selection
+
+- **Published package.** [Client 0.1.0.0](https://hackage.haskell.org/package/ollama-client-0.1.0.0)
+  is available on Hackage with [Haddock](https://hackage.haskell.org/package/ollama-client-0.1.0.0/docs/Ollama-Native-Client.html).
+  [Client #45](https://github.com/black-belt-badger/ollama-client/issues/45)
+  records the [release source](past.md#first-hackage-release) and a downstream
+  build with [API 0.1.3.0](https://hackage.haskell.org/package/ollama-api-0.1.3.0).
+  The declared API range is `>= 0.1.3.0 && < 0.2`.
+- **Working tree.** Client still declares 0.1.0.0. All six Stack plans
+  select `ollama-api` 0.1.3.0 from
+  [Git revision `fb718dbacd25f9a1ae3507c7bc15da5aafd61962`](https://github.com/black-belt-badger/ollama-api/tree/fb718dbacd25f9a1ae3507c7bc15da5aafd61962).
+  The [release verifier](../CONTRIBUTING.md#local-verification) builds its
+  installed Client and Chat consumer against that snapshot's API unit.
+- **Downstream candidate.** A separate Cabal build can select different
+  sources at the same versions. [Check the resolved plan](../CONTRIBUTING.md#check-a-downstream-candidate)
+  against the intended pair of archives before attributing results to them.
+  Publication requires separate owner approval. See the
+  [coordinated release decisions](https://github.com/black-belt-badger/ollama-api/issues/25).
 
 ## What callers can rely on
 
@@ -48,12 +64,6 @@ The [structured-output follow-up](https://github.com/black-belt-badger/ollama-cl
 shipped in [PR #70](https://github.com/black-belt-badger/ollama-client/pull/70).
 [Structured output recipe](../docs/user/cookbook.md#decode-structured-output)
 
-Development Client `0.1.0.0` requires `ollama-api ^>= 0.1.3.0`. All six
-Stack plans lock [API `fb718dbacd25f9a1ae3507c7bc15da5aafd61962`](https://github.com/black-belt-badger/ollama-api/tree/fb718dbacd25f9a1ae3507c7bc15da5aafd61962)
-for development and local archive verification. The API's historical
-[GitHub release `v0.1.2.0`](https://github.com/black-belt-badger/ollama-api/releases/tag/v0.1.2.0)
-points to earlier source at `7ae3f6960228edb0bfdff87c26614ed2937964bf`.
-
 ## What contributors must verify
 
 Support six locked Linux GHC plans from 9.2.8 through 9.12.4, with 9.10.3 as
@@ -67,22 +77,6 @@ execution guides from Client #89 and #90 landed in PR #92. The release
 verifier builds the quickstart against the registered packages and checks its
 offline transcript. Live local-model evidence is collected separately.
 
-[Client PR #42](https://github.com/black-belt-badger/ollama-client/pull/42)
-integrated the earlier API development pin. Its [PR CI](https://github.com/black-belt-badger/ollama-client/actions/runs/48141717058)
-passed all six compiler plans separately on the PR head
-`d62147d544af478d0ea2f601f0e752767c59f4f4` and GitHub's proposed merge
-`4d8043541ab4261d17261472d03cf8ce13eed7ff` (both tree
-`3fe20f65032de5d764de0ddfd5536d0b89fbfaf2`).
 The offline inventory covers 46 prepared builders and 57 permitted
 builder/destination pairs, plus the local Embed extensions branch.
 [Background](past.md#pairing-with-the-finished-api)
-
-## Release decisions still open
-
-[API #25](https://github.com/black-belt-badger/ollama-api/issues/25) owns the
-first coordinated Hackage release. The final versions, exact paired candidates,
-compatibility and solver review, and approvals for upload and publication
-remain release gates. API `0.1.3.0` is confirmed for first Hackage publication. The archived observation
-on 8 December 2026 UTC recorded HTTP 404 for both public Hackage package
-endpoints. Consult the channel before reporting availability. Live endpoint
-coverage belongs to Demo #3, as recorded in API #25.

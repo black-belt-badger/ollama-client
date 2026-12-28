@@ -1,4 +1,7 @@
-# Working agreement
+# Client project guidance
+
+Follow the [working agreement](workflow-v1.md) and the
+[Client contributor workflow](../CONTRIBUTING.md) from issue to closeout.
 
 Read [present](present.md) before changing behavior. It holds the effective product,
 compatibility, tooling and release requirements, known limitations and accepted

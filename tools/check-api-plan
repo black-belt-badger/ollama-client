@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+# The expected revision or digests come from the inputs under review.
+# Read one resolved plan on stdin. Keep local source paths out of the report.
+if [[ $# == 3 && $1 == stack && $3 =~ ^[0-9a-f]{40}$ ]]; then
+  jq -ser --arg version "$2" --arg commit "$3" '
+    if length != 1 then error("Expected one Stack plan") else .[0] end
+    | map(select(.name == "ollama-client")) as $clients
+    | if ($clients | length) == 1 and ($clients[0].dependencies | index("ollama-api"))
+      then . else error("Expected Client to depend on ollama-api") end
+    | map(select(.name == "ollama-api")) as $apis
+    | if ($apis | length) != 1 then error("Expected one ollama-api dependency") else $apis[0] end
+    | if .version == $version and .location.type == "git"
+         and .location.url == "https://github.com/black-belt-badger/ollama-api.git"
+         and .location.subdir == "" and .location.commit == $commit
+      then "ollama-api \(.version) from \(.location.url) at \(.location.commit)"
+      else error("Unexpected ollama-api \(.version) from \(.location.type) at \(.location.commit)")
+      end'
+elif [[ $# == 4 && $1 == cabal && $3 =~ ^[0-9a-f]{64}$ && $4 =~ ^[0-9a-f]{64}$ ]]; then
+  jq -ser --arg version "$2" --arg apiHash "$3" --arg clientHash "$4" '
+    def component($name; $target):
+      map(select(."pkg-name" == $name and ."component-name" == $target))
+      | if length == 1 and (.[0].id | length) > 0 then .[0]
+        else error("Expected one \($name) \($target) unit") end;
+    def archive($name; $expected; $hash):
+      component($name; "lib")
+      | if ."pkg-version" == $expected and ."pkg-src".type == "local-tar"
+           and ."pkg-src-sha256" == $hash then .
+        else error("Unexpected \($name) version, source or digest") end;
+    if length != 1 then error("Expected one Cabal plan") else .[0]."install-plan" end
+    | archive("ollama-api"; $version; $apiHash) as $api
+    | archive("ollama-client"; "0.1.0.0"; $clientHash) as $client
+    | component("ollama-client-quickstart"; "exe:ollama-chat") as $chat
+    | if ($client.depends | index($api.id)) and ($chat.depends | index($api.id))
+         and ($chat.depends | index($client.id))
+      then ($api, $client) | "\(.id) from archive SHA-256 \(."pkg-src-sha256")"
+      else error("Chat and Client did not select the intended units") end'
+else
+  printf '%s\n' 'Usage: tools/check-api-plan stack API_VERSION API_COMMIT < stack-dependencies.json' \
+                '       tools/check-api-plan cabal API_VERSION API_SHA256 CLIENT_SHA256 < plan.json' >&2
+  exit 2
+fi

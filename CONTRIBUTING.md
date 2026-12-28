@@ -1,16 +1,19 @@
 # Contributing to ollama-client
 
-Use a focused pull request. Link the owning issue, state the observable change
-and discuss substantial public API changes before implementation. For private
-reporting, use the [security policy](SECURITY.md).
+Start with the [working agreement](.agents/workflow-v1.md) and the owning
+issue. Agree on the caller, expected result, counterexample and stopping
+point. Discuss substantial public API changes before implementation. Check
+for earlier work and verify the numbered branch in GitHub Development before
+editing. Keep the checkout path local. For private reporting, use the
+[security policy](SECURITY.md).
 
 ## Find the relevant material
 
 - Read the [documentation index](docs/README.md), [present requirements](.agents/present.md)
   and [scope and operation inventory](docs/developer/architecture/README.md).
-- Start with the issue's acceptance criteria. [Client #36](https://github.com/black-belt-badger/ollama-client/issues/36)
-  owns the contributor and layout parity work, including the reader journey
-  from [Client #37](https://github.com/black-belt-badger/ollama-client/issues/37).
+- Use the [Client reviewer brief](.agents/agents/haskell-reviewer.md) with
+  the [focused checks](#focused-checks) and [downstream example](#check-a-downstream-candidate).
+  Follow [closeout](#closeout) for the PR and any authorized integration.
 - For downstream use, follow the [user manual](docs/user/README.md) and
   [runnable examples](examples/OllamaExamples.hs).
 
@@ -165,6 +168,68 @@ file. New directories use the local creation mask. The staging process
 uses local ownership and timestamps. Source comparisons check inventory,
 type and bytes after permission validation.
 
+## Focused checks
+
+From the checkout root, use Bash, `jq` and the [local toolchain](#local-verification).
+Choose the expected API version and Git revision from the change under
+review **before** reading Stack's plan. These defaults exercise the current
+pin. A different commit at the same version must fail the check.
+
+```bash
+set -euo pipefail
+api_commit=fb718dbacd25f9a1ae3507c7bc15da5aafd61962
+plan=(stack --stack-yaml stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write)
+"${plan[@]}" ls dependencies json | ./tools/check-api-plan stack 0.1.3.0 "$api_commit"
+"${plan[@]}" build --test --no-run-tests --no-copy-bins --ghc-options='-Wall -Wcompat -Werror'
+suite=$("${plan[@]}" path --dist-dir)/build/client-spec/client-spec
+env -i HOME="$HOME" PATH="$PATH" "$suite" --ignore-dot-hspec --fail-on=empty \
+  --seed=9124 --match='uses the final status after consecutive interim headers'
+```
+
+In [the #95 regression](https://github.com/black-belt-badger/ollama-client/issues/95),
+`test/ClientSpec.hs` runs [`ask`](examples/OllamaExamples.hs) against loopback.
+Each case counts one request. After 102 and 199, 200 returns `Hello!` and
+429 yields `UnexpectedStatus 429` with `ReceivedStatus 429`. The 101 control
+rejects an upgrade. For related changes repeat the last command with
+`--match='streaming over HTTP'`, `--match=cancel` or
+`--match='preserves an earlier failure'`. Run the full verifier before handoff.
+Its `stack-dependencies.json` can also be piped into the Stack check.
+
+## Check a downstream candidate
+
+The verifier's `--candidate` selects a **Client** archive and retains the
+Stack API. To test a different API, use a fresh Cabal project. Start in the
+checkout with the two archive paths in `API_ARCHIVE` and `CLIENT_ARCHIVE`,
+the intended `API_VERSION`, and the independently recorded lowercase digests
+in `API_SHA256` and `CLIENT_SHA256`. Record the source revision for each
+archive. Use a checkout with the `v0.1.0.0` tag so the
+[Chat app](examples/local-chat/README.md) stays unchanged. Prime Cabal's
+cache first if dependencies need downloading.
+
+```bash
+set -euo pipefail
+check="$PWD/tools/check-api-plan"
+app=$(mktemp -d)
+git archive v0.1.0.0:examples/local-chat | tar -xf - -C "$app"
+cp -- "$API_ARCHIVE" "$app/ollama-api-$API_VERSION.tar.gz"
+cp -- "$CLIENT_ARCHIVE" "$app/ollama-client-0.1.0.0.tar.gz"
+(
+  cd "$app"
+  printf 'packages: . ollama-api-%s.tar.gz ollama-client-0.1.0.0.tar.gz\n' "$API_VERSION" > cabal.project
+  cabal build --offline exe:ollama-chat exe:ollama-chat-fixture
+  chat=$(cabal list-bin --offline exe:ollama-chat)
+  fixture=$(cabal list-bin --offline exe:ollama-chat-fixture)
+  "$check" cabal "$API_VERSION" "$API_SHA256" "$CLIENT_SHA256" < dist-newstyle/cache/plan.json
+  "$fixture" "$chat"
+)
+```
+
+The check requires both versions and local archive hashes to match. It
+traces Chat's two library dependencies and Client's API dependency by unit
+ID. A successful [loopback transcript](examples/local-chat/README.md) with
+the old source proves only that older combination. Keep this result separate
+from the checkout regression and any live run.
+
 ## Reproduce a CI job
 
 CI on Ubuntu 24.04 runs six locked plans on the exact PR head and GitHub's
@@ -207,10 +272,19 @@ offline transcript is in `cabal/quickstart.log`. Use the
 [live command](docs/user/public-client-guide.md#configure-a-live-server)
 with an installed Chat model to collect separate live evidence.
 
-Record the tested revisions, commands, results, remaining gaps and archive
-SHA-256 digests in the PR. Compare the candidate digest before citing the
-results. [Present](.agents/present.md) records the current release state.
-[Ollama API #25](https://github.com/black-belt-badger/ollama-api/issues/25)
-owns version selection, paired candidate inputs and approval for publication.
-The shared dependency-security review, including allowed Cabal resolutions,
-remains a coordinated release gate for the three packages.
+## Closeout
+
+Review the diff with the [Client reviewer brief](.agents/agents/haskell-reviewer.md).
+Run `bash .agents/commands/check-patch.sh` and check closing references in
+commits and the PR. Link the issue without closing it if acceptance continues.
+Keep dated evidence on the issue or PR. Include the base and head SHAs,
+resolved inputs, archive SHA-256 digests, commands, results and gaps. Name
+the inputs that exercised each caller. Omit local paths and raw plan files.
+
+Stop at the agreed point. For an authorized merge, follow the
+[working agreement](.agents/workflow-v1.md) to review the combined tree,
+recheck refs and approvals, and verify the landed revision and its
+[main push jobs](#reproduce-a-ci-job). Report outstanding downstream
+acceptance and its owner separately. [Release status](.agents/present.md)
+depends on the publication channel. Candidate upload, publication and
+tagging each require owner authorization.
