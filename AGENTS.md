@@ -1,8 +1,14 @@
 # Working on ollama-client
 
-Before editing, read the [contributor workflow](CONTRIBUTING.md) and the
-owning issue. Follow the [shared harness](.agents/HARNESS.md) and read the
-applicable rules for changes to Haskell and Bash. Use the
-[local verification steps](CONTRIBUTING.md#local-verification) from a Git
-checkout and report the tested revisions and results in the pull request.
+Before editing, read the owning issue, the [working agreement](.agents/workflow-v1.md)
+and [contributor workflow](CONTRIBUTING.md). Verify the numbered branch in
+GitHub Development and the local checkout. Follow the [shared harness](.agents/HARNESS.md)
+and the applicable Haskell and Bash rules in `.agents/rules/code-style/`.
 For release claims, consult [present](.agents/present.md).
+
+Use the [prerequisites and local verification](CONTRIBUTING.md#local-verification)
+in a Git checkout. Run the [focused checks](CONTRIBUTING.md#focused-checks)
+and [downstream example](CONTRIBUTING.md#check-a-downstream-candidate)
+for the inputs under review. Apply the [Client reviewer brief](.agents/agents/haskell-reviewer.md),
+check the [applicable CI jobs](CONTRIBUTING.md#reproduce-a-ci-job) and
+follow [closeout](CONTRIBUTING.md#closeout) at the agreed stopping point.

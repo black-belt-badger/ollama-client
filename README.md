@@ -15,6 +15,7 @@ To read the manual offline, open `docs/user/README.md` in the unpacked source ar
 
 Client CI covers Linux with locked Stack plans for GHC 9.2.8, 9.4.8, 9.6.7,
 9.8.4, 9.10.3 and 9.12.4. The default development plan uses GHC 9.10.3.
-See [present](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/.agents/present.md) for the tested baseline and release status.
+Find [Client 0.1.0.0 on Hackage](https://hackage.haskell.org/package/ollama-client-0.1.0.0)
+and check the [current development plans and release status](https://github.com/black-belt-badger/ollama-client/blob/main/.agents/present.md).
 
 [Development changelog](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/CHANGELOG.md) · [Security reporting](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/SECURITY.md) · [MIT licence](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/LICENSE)

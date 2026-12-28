@@ -174,6 +174,7 @@ releaseFiles =
   [ "package.yaml", "LICENSE", "README.md", "CHANGELOG.md", "AGENTS.md", "CONTRIBUTING.md"
   , "SECURITY.md", "CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"
   , ".agents/HARNESS.md", ".agents/past.md", ".agents/present.md"
+  , ".agents/workflow-v1.md", ".agents/agents/haskell-reviewer.md"
   , "docs/README.md", "docs/agents.md", "docs/user/README.md"
   , "docs/user/public-client-guide.md", "docs/user/cookbook.md"
   , "docs/user/README.html", "docs/user/public-client-guide.html", "docs/user/cookbook.html"

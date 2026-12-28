@@ -57,9 +57,12 @@ Use those archives in the preceding setup. Record the source revision of
 each archive you test because the same package version can appear in
 different development snapshots.
 
-**After publication.** When both matching versions are available from
-your Cabal package index, use `packages: .` in the downstream project
-and let Cabal resolve the manifest against that index.
+**From Hackage.** [Client 0.1.0.0](https://hackage.haskell.org/package/ollama-client-0.1.0.0)
+and [API 0.1.3.0](https://hackage.haskell.org/package/ollama-api-0.1.3.0)
+are published. Use `packages: .` in the downstream project to let Cabal
+resolve the manifest against your index. After building, check the selected
+versions and sources in `dist-newstyle/cache/plan.json`. For an archive
+rehearsal, compare both `pkg-src-sha256` values with your input digests.
 
 ## Choose an executor
 

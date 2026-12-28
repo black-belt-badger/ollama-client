@@ -8,7 +8,7 @@
 
 | File | Purpose |
 | --- | --- |
-| [HARNESS.md](HARNESS.md) | Ticket delivery, verification evidence and documentation hierarchy. |
+| [Working agreement](workflow-v1.md) | Issue scope, verification, integration and handoff. |
 | [ai-collaborators.md](ai-collaborators.md) | Collaborator roles and usage accounting. |
 | [Project memory](HARNESS.md) | How to maintain the [event history](past.md) and [current state](present.md). |
 | [rules/disk-layout.md](rules/disk-layout.md) | Checkout, worktree, and workspace layout. |

@@ -176,8 +176,12 @@ checkDocs root docs = do
       ("Expected shared instruction import in " ++ name ++ ": @AGENTS.md")
   let requiredLinks = Map.fromList $
         [ (".github/copilot-instructions.md", ["../AGENTS.md", "../.agents/HARNESS.md"])
-        , ("AGENTS.md", [".agents/HARNESS.md", ".agents/present.md"])
-        , ("README.md", map (readmeBase ++) [manual, guide ++ "#run-chat-offline"])
+        , ("AGENTS.md", [".agents/HARNESS.md", ".agents/present.md", ".agents/workflow-v1.md",
+                         ".agents/agents/haskell-reviewer.md", "CONTRIBUTING.md#focused-checks",
+                         "CONTRIBUTING.md#closeout"])
+        , ("README.md", [readmeBase ++ manual, readmeBase ++ guide ++ "#run-chat-offline",
+                         "https://hackage.haskell.org/package/ollama-client-0.1.0.0",
+                         "https://github.com/black-belt-badger/ollama-client/blob/main/.agents/present.md"])
         ] ++ readerLinks
   forM_ (Map.keys requiredLinks) $ \name -> require (name `elem` docs) ("Missing reader page: " ++ name)
   forM_ docs $ \name -> do

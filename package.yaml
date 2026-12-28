@@ -28,6 +28,8 @@ extra-doc-files:
   - GEMINI.md
   - .github/copilot-instructions.md
   - .agents/HARNESS.md
+  - .agents/workflow-v1.md
+  - .agents/agents/haskell-reviewer.md
   - .agents/past.md
   - .agents/present.md
   - docs/*.md
