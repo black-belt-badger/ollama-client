@@ -38,6 +38,8 @@ executable check-package
 
 executable verify-release
   main-is: VerifyRelease.hs
+  other-modules:
+      PythonGuard
   hs-source-dirs:
       verification
   ghc-options: -Wall -Wcompat -Werror

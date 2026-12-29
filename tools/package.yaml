@@ -15,7 +15,7 @@ executables:
   verify-release:
     main: VerifyRelease.hs
     source-dirs: verification
-    other-modules: []
+    other-modules: [PythonGuard]
     dependencies: [containers]
   check-package:
     main: CheckPackage.hs

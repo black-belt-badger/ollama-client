@@ -55,6 +55,8 @@ jobs:
         with:
           ref: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          # The default verifier reads the policy at the PR base or previous main.
+          fetch-depth: ${{ matrix.ghc == '9.10.3' && '0' || '1' }}
       - name: Install the pinned tools and maintainer compiler
         uses: haskell-actions/setup@0f8e8c99d88aeb3fbfd523f1ef2c6f762d10d64d
         with:
@@ -95,7 +97,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.stack/snapshots
-          key: stack-snapshots-v3-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'packaging/stack/*.yaml', 'packaging/stack/*.yaml.lock', 'tools/package.yaml', 'tools/stack.yaml', 'tools/stack.yaml.lock') }}
+          key: stack-snapshots-v3-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-${{ hashFiles('package.yaml', 'stack.yaml', 'stack.yaml.lock', 'packaging/stack/*.yaml', 'packaging/stack/*.yaml.lock', 'tools/package.yaml', 'tools/stack.yaml', 'tools/stack.yaml.lock', 'tools/python-guard/stack.yaml', 'tools/python-guard/stack.yaml.lock') }}
           restore-keys: |
             stack-snapshots-v3-${{ runner.os }}-${{ runner.arch }}-ghc-${{ matrix.ghc }}-stack-3.11.1-
       - name: Enable the pinned Ollama grammar checks
@@ -107,6 +109,7 @@ jobs:
       - name: Verify source package and archive consumers
         env:
           EXPECTED_SHA: ${{ matrix.revision == 'head' && github.event.pull_request.head.sha || github.sha }}
+          PYTHON_GUARD_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           VERIFY_GHC: ${{ matrix.ghc }}
         run: |
           if [[ "$VERIFY_GHC" == 9.10.3 ]]; then

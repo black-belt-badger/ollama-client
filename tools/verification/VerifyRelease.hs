@@ -5,6 +5,7 @@ import Control.Monad (forM_, unless, when)
 import Data.Char (isSpace)
 import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.Set as Set
+import PythonGuard (verifyPython)
 import System.Directory
 import System.Environment (getArgs, getEnv, getEnvironment, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode(..))
@@ -20,6 +21,16 @@ main = do
   mapM_ unsetEnv . filter ("HSPEC_" `isPrefixOf`) . map fst =<< getEnvironment
   args <- getArgs
   case args of
+    ["--python-guard"] -> do
+      let work = ".stack-work" </> "verification"
+      createDirectoryIfMissing True work
+      candidate <- makeAbsolute =<< mkdtemp (work </> "python-guard-")
+      verifyManifest candidate
+      cabalArchive (candidate </> "cabal")
+      callProcess "stack" ["--stack-yaml", "stack.yaml", "--system-ghc", "--no-install-ghc",
+                           "--lock-file", "error-on-write", "sdist", "--tar-dir", candidate </> "stack"]
+      checkPythonArchives candidate
+      putStrLn ("Python inventory at " ++ candidate </> "python-guard.jsonl")
     ["--archive-fixtures"] -> do
       temporary <- getTemporaryDirectory
       bracket (mkdtemp (temporary </> "client-archive-fixtures.XXXXXX")) removePathForcibly $ \scratch -> do
@@ -60,8 +71,7 @@ verifyRelease args = do
   candidate <- mkdtemp (work </> version ++ "-")
   putStrLn ("Build and archive evidence at " ++ candidate)
   writeFile (candidate </> "client-revision.txt") (revision ++ "\n")
-  let package = "ollama-client-0.1.0.0"
-      stackDir = candidate </> "stack"
+  let stackDir = candidate </> "stack"
       cabalDir = candidate </> "cabal"
   createDirectory cabalDir
   forM_ candidateInput $ \input ->
@@ -89,7 +99,7 @@ verifyRelease args = do
   dist <- askStack ["path", "--dist-dir"]
   runCheckoutTests (candidate </> "checkout-tests.log") (root </> dist </> "build/client-spec/client-spec")
   docRoot <- askStack ["--haddock", "--no-haddock-deps", "--no-haddock-hyperlink-source", "path", "--local-doc-root"]
-  checkPackage ["haddock", docRoot </> "ollama-client-0.1.0.0"]
+  checkPackage ["haddock", docRoot </> package]
   readProcess "stack" (stackArgs ++ ["ls", "dependencies", "json"]) ""
     >>= writeFile (candidate </> "stack-dependencies.json")
   stackRoot <- askStack ["path", "--stack-root"]
@@ -119,9 +129,17 @@ verifyRelease args = do
     checkPackage ["archive", root, package, inventory, archive, staged archiveDir]
     checkPackage ["docs", staged archiveDir </> package, archiveDocs]
     copyFile inventory (archiveDir </> "contents.txt")
+  when (version == "9.10.3") (checkPythonArchives candidate)
   verifyConsumer cabalDir snapshotDB snapshotBin apiUnit warnings (version == "9.10.3")
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "packaging/stack"]
   putStrLn ("Verified both archives and the Cabal archive consumer at Git revision " ++ revision)
+
+package :: String
+package = "ollama-client-0.1.0.0"
+
+checkPythonArchives :: FilePath -> IO ()
+checkPythonArchives candidate = verifyPython candidate (archive "cabal") (archive "stack")
+  where archive label = candidate </> label </> package ++ ".tar.gz"
 
 supported :: [String]
 supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
@@ -251,8 +269,7 @@ packageUnit dbs name = do
 verifyConsumer :: FilePath -> FilePath -> FilePath -> String -> [String] -> Bool -> IO ()
 verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDocs = do
   checkout <- getCurrentDirectory
-  let package = "ollama-client-0.1.0.0"
-      source = archiveDir </> "staged" </> package
+  let source = archiveDir </> "staged" </> package
       installed = archiveDir </> "pkgdb"
       prefix = archiveDir </> "install"
       html = prefix </> "haddock"
