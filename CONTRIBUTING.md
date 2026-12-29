@@ -84,7 +84,10 @@ locks.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
 cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories
-when changing the shared archive code.
+when changing the shared archive code. A 90-second process watchdog covers
+the archive fixtures, including cancellation before a FIFO writer connects
+and after it supplies a partial gzip header. Both parsing and snapshotting
+must stop without waiting for more input or leaving a partial snapshot.
 
 Edit the appropriate `package.yaml` and regenerate its descriptor with
 Hpack 0.39.6 as needed.

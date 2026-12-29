@@ -213,7 +213,9 @@ gitFiles = do
 checkPackage :: [String] -> IO ()
 checkPackage args = do
   checker <- getEnv "OLLAMA_VERIFY_CHECK_PACKAGE"
-  callProcess checker args
+  case args of
+    ["archive-fixtures"] -> callProcess "timeout" ["--kill-after=5s", "90s", checker, "archive-fixtures"]
+    _ -> callProcess checker args
 
 verifyManifest :: FilePath -> IO ()
 verifyManifest candidate = do
