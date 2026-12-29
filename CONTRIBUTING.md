@@ -198,8 +198,8 @@ Its `stack-dependencies.json` can also be piped into the Stack check.
 
 ### Check the stream reader model
 
-From a Git checkout on Linux x86-64 with Python 3.12+, Java 21, curl and
-tar, run `python3 tools/check-stream.py`. The separate CI job runs this
+From a Git checkout on Linux x86-64 with Stack 3.11.1, GHC 9.10.3, Java 21, curl and
+tar, run `./tools/check-stream`. The separate CI job runs this
 command on each checked revision. See `design/stream/README.md` in the
 checkout for tool pins, offline setup, bounds, traces and the test map.
 Run the focused suite above with `--match='controlled stream reader'` for

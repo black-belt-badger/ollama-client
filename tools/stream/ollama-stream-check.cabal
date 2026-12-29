@@ -1,0 +1,23 @@
+cabal-version: 1.12
+
+-- This file has been generated from package.yaml by hpack version 0.39.6.
+--
+-- see: https://github.com/sol/hpack
+
+name:           ollama-stream-check
+version:        0.1.0.0
+build-type:     Simple
+
+executable check-stream
+  main-is: Main.hs
+  other-modules:
+      Paths_ollama_stream_check
+  hs-source-dirs:
+      app
+  ghc-options: -threaded -Wall -Wcompat -Werror
+  build-depends:
+      aeson
+    , base
+    , bytestring
+    , quint-tlc
+  default-language: Haskell2010

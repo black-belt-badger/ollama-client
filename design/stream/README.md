@@ -1,21 +1,25 @@
 # When the stream reader stops
 
-Run the [stream check](../../tools/check-stream.py) from a Git checkout
-on Linux x86-64 with Python 3.12+, Java 21, curl and tar.
+Run the [stream check](../../tools/check-stream) from a Git checkout
+on Linux x86-64 with Stack 3.11.1, GHC 9.10.3, Java 21, curl and tar.
 
 ```sh
-python3 tools/check-stream.py
+./tools/check-stream
 ```
 
 The first run downloads [Quint 0.35.1](https://github.com/quint-co/quint/releases/tag/v0.35.1)
 and [Apalache 0.62.4](https://github.com/apalache-mc/apalache/releases/tag/v0.62.4)
-into `.stack-work/stream-tools`. For offline use, point `QUINT_TOOLS_DIR`
+into the XDG cache (normally `~/.cache/quint-tlc`). For offline use, point `QUINT_TOOLS_DIR`
 at a directory containing both release assets, `quint-linux-amd64` and
 `apalache.tgz`. The runner checks both SHA-256 digests on every run.
 Quint compiles [Stream.qnt](Stream.qnt) to temporary TLA+ through
 Apalache over loopback. Apalache's pinned archive supplies the TLC
 explicit-state checker. Only the separate [CI job](../../.github/workflows/ci.yml)
 needs these tools. They stay outside the Haskell package and its build.
+
+The [tools-only Stack project](../../tools/stream/stack.yaml) pins the public
+`quint-tlc` runner by full Git commit. The Stream model and its witness
+assertions live in this repository.
 
 ## Bounds and assumptions
 
@@ -79,5 +83,4 @@ reading a chunk. Every required trace needs TLC exit 12, the named
 invariant violation and the expected events and result. Missing coverage,
 timeouts, compilation failures and unrelated errors fail the run.
 
-The command prints the revision, tool versions, coverage, JSON states and
-elapsed time. TLC uses one worker, seed 1 and fingerprint index 0 for replay.
+The command prints the revision, coverage and JSON states. TLC uses one worker, seed 1 and fingerprint index 0 for replay.
