@@ -72,6 +72,10 @@ Run the seeded checkout and extracted tests and the independent installed
 consumer. Check package contents, installed visibility, and Haddock and guide
 navigation. [Local verification](../CONTRIBUTING.md#local-verification)
 
+Keep the [Python inventory](../CONTRIBUTING.md#check-the-python-inventory)
+empty for tracked files and both source distributions. The default release
+check uses an independent, locked Stack project to enforce this policy.
+
 The [stream reader check](../CONTRIBUTING.md#check-the-stream-reader-model)
 explores bounded record histories in Quint and TLC. Keep the buffered
 terminal fault detectable and replay the controlled Haskell reader examples.

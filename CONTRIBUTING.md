@@ -63,7 +63,9 @@ independent example consumer with the locked API and exercises negative
 probes for installed hidden modules. It also builds the downstream Cabal Chat
 app and checks its loopback transcript against the installed package.
 
-The default GHC run also generates Hackage-format Haddock from the Cabal source
+The default GHC run checks the [Python inventory](#check-the-python-inventory)
+against the Git index and both admitted archives before installing the consumer.
+It also generates Hackage-format Haddock from the Cabal source
 extraction. In a validated staging tree it repairs generated instance links and
 omits the private Cabal Paths source page, which embeds local installation
 directories. It checks every repacked member for machine-local paths and
@@ -195,6 +197,43 @@ rejects an upgrade. For related changes repeat the last command with
 `--match='streaming over HTTP'`, `--match=cancel` or
 `--match='preserves an earlier failure'`. Run the full verifier before handoff.
 Its `stack-dependencies.json` can also be piped into the Stack check.
+
+### Check the Python inventory
+
+From the checkout root with the default toolchain, stage the files you intend
+to check. Run the focused check to build fresh Cabal and Stack distributions,
+scan them alongside tracked files (including hidden paths), and exercise the
+refusal cases in a disposable repository.
+
+```sh
+./tools/verify-release --python-guard
+```
+
+The separate `tools/python-guard/stack.yaml` project pins
+[the shared guard](https://github.com/black-belt-badger/haskell-verification-tools/tree/c1c7c9ee3c836aaab9975f8d2d08b8297e173105/python-guard)
+by commit and locked package tree. It needs no interpreter bootstrap. The
+stream project keeps its own pin. Neither tool is a Client library dependency.
+
+The reviewed `.python-guard.jsonl` contains only the version and the two
+archive labels. Keep zero Python files, commands and exceptions. The driver
+writes the observed JSON Lines to `python-guard.jsonl` in the evidence directory.
+The guard compares the index, including its staged baseline, with the supplied
+archives. Unstaged edits can affect packaging but are outside the Git scan.
+Use a clean checkout for revision-specific results.
+
+Local runs compare against HEAD. To replay CI, set `PYTHON_GUARD_BASE` to the
+full PR base commit or the previous main tip for a push and fetch that commit
+first. CI checks the PR head and proposed merge on GHC 9.10.3. Only
+`da28b67f75e7de270ee1fcad6330a734d1d875bf`, the last revision before adoption,
+can bootstrap with local validation and an independently required empty result.
+A missing target or missing policy on any later base fails the check. Never
+regenerate the baseline to accept a new call.
+
+A clean static result cannot establish what computed commands run. When
+changing launchers, dependencies or packaging, repeat the release and stream
+checks without Python and review executable names for the installed examples
+and offline Chat fixture. Keep arguments, credentials and machine paths out
+of shared evidence.
 
 ### Check the stream reader model
 
