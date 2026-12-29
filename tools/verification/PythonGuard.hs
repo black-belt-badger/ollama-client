@@ -3,7 +3,7 @@ module PythonGuard (verifyPython) where
 import Control.Exception (bracket)
 import Control.Monad (unless, void, when)
 import Data.List (isInfixOf, isPrefixOf)
-import System.Directory (createDirectoryIfMissing, removeFile, removePathForcibly)
+import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile, removePathForcibly)
 import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>))
@@ -16,9 +16,13 @@ verifyPython :: FilePath -> FilePath -> FilePath -> IO ()
 verifyPython evidence cabal stack = do
   let plan = ["--stack-yaml", "tools/python-guard/stack.yaml", "--system-ghc",
               "--no-install-ghc", "--lock-file", "error-on-write"]
-  callProcess "stack" (plan ++ ["build", "--no-copy-bins", "python-guard"])
   snapshot <- oneLine "stack" (plan ++ ["path", "--snapshot-install-root"])
   let guard = snapshot </> "bin" </> "python-guard"
+  -- Stack keys the snapshot by the locked package tree. Re-targeting an
+  -- installed executable-only extra-dep can fetch the whole Hackage index.
+  installed <- doesFileExist guard
+  unless installed $
+    callProcess "stack" (plan ++ ["build", "--no-copy-bins", "python-guard"])
   target <- lookupEnv "PYTHON_GUARD_BASE"
   ci <- lookupEnv "GITHUB_ACTIONS"
   base <- case target of
