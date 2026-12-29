@@ -22,7 +22,8 @@ editing. Keep the checkout path local. For private reporting, use the
 Start the assistant in the checkout root. [AGENTS.md](AGENTS.md) is the common
 entry point. [Claude Code](CLAUDE.md) and [Gemini CLI](GEMINI.md) import it,
 and [GitHub Copilot](.github/copilot-instructions.md) points to it. Follow the
-[shared harness](.agents/HARNESS.md) for project state and verification. In
+[shared harness](.agents/HARNESS.md#human-decisions-and-agent-reviews) for
+approval authority, review evidence and project state. In
 a Git checkout, open `.agents/README.md` for tool-specific configuration and
 discovery walkthroughs.
 

@@ -2,7 +2,7 @@
 
 Before editing, read the owning issue, the [working agreement](.agents/workflow-v1.md)
 and [contributor workflow](CONTRIBUTING.md). Verify the numbered branch in
-GitHub Development and the local checkout. Follow the [shared harness](.agents/HARNESS.md)
+GitHub Development and the local checkout. Follow the [shared harness](.agents/HARNESS.md#human-decisions-and-agent-reviews)
 and the applicable Haskell and Bash rules in `.agents/rules/code-style/`.
 For release claims, consult [present](.agents/present.md).
 
