@@ -12,7 +12,7 @@ module SourceArchive
 
 import qualified Codec.Compression.Zlib.Internal as Zlib
 import Control.Exception (bracket)
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import qualified Data.ByteString as Bytes
 import qualified Data.ByteString.Char8 as Char8
@@ -21,12 +21,15 @@ import Data.List (isSuffixOf, unfoldr)
 import qualified Data.List as List
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Foreign.C.Error (Errno (..), eAGAIN, eWOULDBLOCK)
+import GHC.Conc (threadWaitRead)
+import GHC.IO.Exception (ioe_errno)
 import System.Directory (createDirectoryIfMissing, listDirectory, removePathForcibly, renameFile)
 import System.FilePath.Posix ((</>), takeDirectory)
 import System.IO (IOMode (WriteMode), withBinaryFile)
 import System.IO.Error (catchIOError, isEOFError)
-import System.Posix.Files (getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
-import System.Posix.IO (OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd)
+import System.Posix.Files (getFdStatus, getSymbolicLinkStatus, isDirectory, isNamedPipe, isRegularFile, setFileMode)
+import System.Posix.IO (OpenFileFlags (cloexec, nonBlock), OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd)
 import qualified System.Posix.IO.ByteString as Posix
 import System.Posix.Temp (mkdtemp)
 import System.Posix.Types (Fd)
@@ -115,13 +118,25 @@ maxExpandedBytes = 32 * 1024 * 1024
 maxMemberBytes = 16 * 1024 * 1024
 
 withArchiveInput :: FilePath -> (Fd -> IO a) -> IO a
-withArchiveInput path = bracket (openFd path ReadOnly defaultFileFlags) closeFd
+withArchiveInput path use = bracket (openFd path ReadOnly flags) closeFd $ \fd -> do
+  -- On Linux a nonblocking FIFO can return EOF before the first writer
+  -- connects. Wait for data or hangup before making the first read.
+  status <- getFdStatus fd
+  when (isNamedPipe status) (threadWaitRead fd)
+  use fd
+  where
+    flags = defaultFileFlags {nonBlock = True, cloexec = True}
 
 -- Use descriptor reads so the EOF probe cannot prefetch beyond one byte.
 readCompressedChunk :: Fd -> Int -> IO Bytes.ByteString
 readCompressedChunk fd remaining = do
-  chunk <- catchIOError (Posix.fdRead fd (fromIntegral (min (32 * 1024) (remaining + 1)))) $ \err ->
-    if isEOFError err then pure Bytes.empty else ioError err
+  let count = fromIntegral (min (32 * 1024) (remaining + 1))
+      readChunk = catchIOError (Posix.fdRead fd count) $ \err ->
+        if isEOFError err then pure Bytes.empty
+        else if fmap Errno (ioe_errno err) `elem` [Just eAGAIN, Just eWOULDBLOCK]
+          then threadWaitRead fd >> readChunk
+          else ioError err
+  chunk <- readChunk
   require (Bytes.length chunk <= remaining) "Archive resource limit: compressed input exceeds 8 MiB"
   pure chunk
 

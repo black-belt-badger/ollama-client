@@ -14,10 +14,11 @@ import System.Directory
   , removeFile, removePathForcibly )
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>), takeDirectory)
-import System.IO (IOMode (ReadMode, WriteMode), withBinaryFile)
+import System.IO (IOMode (ReadMode, ReadWriteMode, WriteMode), hFlush, withBinaryFile)
 import System.Posix.Files (createNamedPipe, fileMode, getFileStatus, setFileCreationMask)
 import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (std_out), StdStream (UseHandle), callProcess, proc, withCreateProcess, waitForProcess)
+import System.Timeout (timeout)
 import Text.Printf (printf)
 
 archiveFixtures :: IO ()
@@ -102,6 +103,20 @@ archiveFixturesWith entryPoints = do
         streamLimitError = "Archive resource limit: compressed input exceeds 8 MiB"
     Bytes.writeFile candidate readAheadInput
     createNamedPipe fifo 0o600
+    -- Exercise both the initial wait and a read after a short gzip prefix.
+    -- The driver separately bounds this process if the runtime cannot cancel.
+    forM_ [("snapshot", snapshotArchive fifo snapshot), ("parser", void (documentationTree "package" fifo))] $
+      \(label, readInput) -> do
+        let expectCancellation phase = do
+              result <- timeout 150000 readInput
+              unless (result == Nothing) (fail (label ++ " returned during " ++ phase))
+              pending <- listDirectory snapshotDir
+              unless (null pending) (fail (label ++ " cancellation left a partial copy"))
+        expectCancellation "wait for first writer"
+        withBinaryFile fifo ReadWriteMode $ \writer -> do
+          Bytes.hPut writer (Bytes.take 2 original)
+          hFlush writer
+          expectCancellation "idle writer"
     checkInputConsumption candidate fifo unread $
       rejectArchive (snapshotArchive fifo snapshot) snapshot "snapshot input consumption" streamLimitError
     remainingSnapshots <- listDirectory snapshotDir
