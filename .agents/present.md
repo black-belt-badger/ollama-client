@@ -44,9 +44,9 @@ available. One-sided integer bounds fail schema preparation before dispatch.
 Bounds on a derived JSON Schema `number` fail preparation before dispatch
 because the pinned grammar converter ignores them. Both helpers still
 support unbounded `number` schemas and validate generated content with the codec.
-With Autodocodec 0.7, string codecs with length bounds fail preparation before
-dispatch, including inside literals. The pinned grammar converter can
-miscount JSON escapes.
+With Autodocodec 0.7, derived string length bounds also fail preparation
+before dispatch. The pinned grammar converter can miscount JSON escapes.
+An exact literal can replace the bounds when its codec accepts that literal.
 Repeated property checks can use a literal that satisfies all their
 constraints, with each required key emitted once. Literal checks preserve
 nested disjoint choices and evaluate named branches against the literal.

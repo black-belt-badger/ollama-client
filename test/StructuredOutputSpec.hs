@@ -276,6 +276,12 @@ spec = describe "structured output recipe" $ do
     expectSchemaRejection (runGenerate @BoundedText)
   it "rejects a string bound hidden by a literal schema before dispatch" $
     expectSchemaRejection (runChat @BoundedLiteral)
+  it "rejects an invalid literal hidden behind compatible reference names" $
+    expectSchemaRejection (runGenerate @NamedBoundedLiteral)
+  it "advertises only the exact value of a valid bounded literal" $ do
+    let checkSchema = (`shouldBe` JSON.object ["const" JSON..= JSON.String "ok"])
+    withReply "/api/chat" checkSchema 200 (envelope "/api/chat" "\"ok\"") (runChat @ValidBoundedLiteral)
+      `shouldReturn` Right (ValidBoundedLiteral "ok")
 #endif
 
   forM_ [("Chat", "/api/chat", runChat), ("Generate", "/api/generate", runGenerate)] $
@@ -686,6 +692,20 @@ newtype BoundedLiteral = BoundedLiteral Text deriving (Eq, Show)
 
 instance HasCodec BoundedLiteral where
   codec = dimapCodec BoundedLiteral (\(BoundedLiteral value) -> value) (EqCodec "😀" twoCharacters)
+
+newtype NamedBoundedLiteral = NamedBoundedLiteral Text deriving (Eq, Show)
+
+instance HasCodec NamedBoundedLiteral where
+  codec = dimapCodec NamedBoundedLiteral (\(NamedBoundedLiteral value) -> value) $
+    named "Literal" (fixed (named "Literal" (fixed twoCharacters)))
+    where
+      fixed :: JSONCodec Text -> JSONCodec Text
+      fixed = EqCodec "😀"
+
+newtype ValidBoundedLiteral = ValidBoundedLiteral Text deriving (Eq, Show)
+
+instance HasCodec ValidBoundedLiteral where
+  codec = dimapCodec ValidBoundedLiteral (\(ValidBoundedLiteral value) -> value) (EqCodec "ok" twoCharacters)
 
 twoCharacters :: JSONCodec Text
 twoCharacters = textWithBoundsCodec (StringBounds (Just 2) (Just 2))
