@@ -166,7 +166,7 @@ readerLinks =
   ]
 
 readmeBase :: String
-readmeBase = "https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/"
+readmeBase = "https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/"
 
 checkDocs :: FilePath -> [FilePath] -> IO ()
 checkDocs root docs = do
