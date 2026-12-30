@@ -283,10 +283,10 @@ check="$PWD/tools/check-api-plan"
 app=$(mktemp -d)
 git archive v0.1.0.0:examples/local-chat | tar -xf - -C "$app"
 cp -- "$API_ARCHIVE" "$app/ollama-api-$API_VERSION.tar.gz"
-cp -- "$CLIENT_ARCHIVE" "$app/ollama-client-0.1.0.0.tar.gz"
+cp -- "$CLIENT_ARCHIVE" "$app/ollama-client-0.1.1.0.tar.gz"
 (
   cd "$app"
-  printf 'packages: . ollama-api-%s.tar.gz ollama-client-0.1.0.0.tar.gz\n' "$API_VERSION" > cabal.project
+  printf 'packages: . ollama-api-%s.tar.gz ollama-client-0.1.1.0.tar.gz\n' "$API_VERSION" > cabal.project
   cabal build --offline exe:ollama-chat exe:ollama-chat-fixture
   chat=$(cabal list-bin --offline exe:ollama-chat)
   fixture=$(cabal list-bin --offline exe:ollama-chat-fixture)
@@ -327,7 +327,7 @@ distribution check. To check a specific Cabal candidate against its clean
 source checkout:
 
 ```sh
-EXPECTED_SHA="$(git rev-parse HEAD)" ./tools/verify-release --candidate /path/to/ollama-client-0.1.0.0.tar.gz
+EXPECTED_SHA="$(git rev-parse HEAD)" ./tools/verify-release --candidate /path/to/ollama-client-0.1.1.0.tar.gz
 ```
 
 The evidence directory under `.stack-work/verification/` contains the checked

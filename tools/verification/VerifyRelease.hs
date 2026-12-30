@@ -135,7 +135,7 @@ verifyRelease args = do
   putStrLn ("Verified both archives and the Cabal archive consumer at Git revision " ++ revision)
 
 package :: String
-package = "ollama-client-0.1.0.0"
+package = "ollama-client-0.1.1.0"
 
 checkPythonArchives :: FilePath -> IO ()
 checkPythonArchives candidate = verifyPython candidate (archive "cabal") (archive "stack")

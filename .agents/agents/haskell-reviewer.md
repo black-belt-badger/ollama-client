@@ -9,7 +9,7 @@ change from [Chat](../../examples/local-chat/Main.hs) or the
   instances and inferred constraints with the base. Check `package.yaml`
   against the generated Cabal descriptor and the caller's direct dependencies.
   For changed bounds, try both ends of the admitted range and the
-  [six compiler plans](../../CONTRIBUTING.md#reproduce-a-ci-job). Identify
+  [seven compiler plans](../../CONTRIBUTING.md#reproduce-a-ci-job). Identify
   resolutions you could not test. Rebuild the [unchanged caller](../../CONTRIBUTING.md#check-a-downstream-candidate)
   and check which API unit both it and Client use.
 - **Callbacks.** Trace `runStream` and `runStreamWithTerminal` in

@@ -41,13 +41,19 @@ executable. The fixture executable declares its own dependencies.
 Use both libraries as direct dependencies when importing the request
 contracts and their executor. This Client requires `ollama-api >= 0.1.3.0 && < 0.2`.
 
+Client 0.1.1.0 supports Autodocodec 0.5 and 0.7. If your application uses
+0.7, require `ollama-client >= 0.1.1.0 && < 0.2` and let Cabal select the
+matching schema library. The default LTS 24.67 plan uses 0.5. The opt-in
+LTS 25.3 plan uses 0.7. See the [structured output recipe](cookbook.md#decode-structured-output)
+for the limits on string length constraints.
+
 **From candidate archives.** Unpack the Client source archive and copy
 its entire `examples/local-chat` directory into a fresh downstream workspace.
 Put the two matching source archives beside the application Cabal file.
 Create `cabal.project` in the same directory.
 
 ```cabal
-packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
+packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.1.0.tar.gz
 ```
 
 **From Git checkouts.** Run `cabal sdist --ignore-project` separately
@@ -57,9 +63,9 @@ Use those archives in the preceding setup. Record the source revision of
 each archive you test because the same package version can appear in
 different development snapshots.
 
-**From Hackage.** [Client 0.1.0.0](https://hackage.haskell.org/package/ollama-client-0.1.0.0)
-and [API 0.1.3.0](https://hackage.haskell.org/package/ollama-api-0.1.3.0)
-are published. Use `packages: .` in the downstream project to let Cabal
+**From Hackage.** Check the available [Client versions](https://hackage.haskell.org/package/ollama-client)
+and [API 0.1.3.0](https://hackage.haskell.org/package/ollama-api-0.1.3.0).
+Use `packages: .` in the downstream project to let Cabal
 resolve the manifest against your index. After building, check the selected
 versions and sources in `dist-newstyle/cache/plan.json`. For an archive
 rehearsal, compare both `pkg-src-sha256` values with your input digests.

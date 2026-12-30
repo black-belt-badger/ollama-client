@@ -18,7 +18,8 @@ Client CI covers Linux with locked Stack plans for GHC 9.2.8, 9.4.8, 9.6.7,
 [opt-in LTS 25.3 plan](https://github.com/black-belt-badger/ollama-client/blob/main/CONTRIBUTING.md#lts-253-compatibility)
 for the current checkout. The default development plan uses LTS 24.67
 and GHC 9.10.3.
-Find [Client 0.1.0.0 on Hackage](https://hackage.haskell.org/package/ollama-client-0.1.0.0)
+Client 0.1.1.0 supports Autodocodec 0.5 on the default plan and 0.7 on
+the opt-in plan. See [published Client versions](https://hackage.haskell.org/package/ollama-client)
 and check the [current development plans and release status](https://github.com/black-belt-badger/ollama-client/blob/main/.agents/present.md).
 
 [Development changelog](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/CHANGELOG.md) · [Security reporting](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/SECURITY.md) · [MIT licence](https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/LICENSE)

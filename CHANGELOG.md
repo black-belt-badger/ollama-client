@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1.0
+
+- Structured Chat and Generate now support Autodocodec 0.7 with
+  autodocodec-schema 0.2.0.2 or later in the 0.2 series. Cabal selects
+  the matching pair automatically. Autodocodec 0.5 remains supported
+  with autodocodec-schema 0.2.0.1.
+- Client rejects derived string length bounds before sending a request
+  because the pinned grammar converter can miscount JSON escapes.
+  An exact string literal is supported when its full codec accepts it.
+- LTS 24.67 with GHC 9.10.3 remains the default. The opt-in LTS 25.3
+  plan exercises Autodocodec 0.7 with GHC 9.12.5.
+
 ## 0.1.0.0
 
 The first Hackage release establishes the public compatibility baseline for

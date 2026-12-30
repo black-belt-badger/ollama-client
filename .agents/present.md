@@ -8,7 +8,8 @@
   records the [release source](past.md#first-hackage-release) and a downstream
   build with [API 0.1.3.0](https://hackage.haskell.org/package/ollama-api-0.1.3.0).
   The declared API range is `>= 0.1.3.0 && < 0.2`.
-- **Working tree.** Client still declares 0.1.0.0. All six Stack plans
+- **Release candidate.** Client 0.1.1.0 is under review in
+  [#122](https://github.com/black-belt-badger/ollama-client/issues/122). All seven Stack plans
   select `ollama-api` 0.1.3.0 from
   [Git revision `fb718dbacd25f9a1ae3507c7bc15da5aafd61962`](https://github.com/black-belt-badger/ollama-api/tree/fb718dbacd25f9a1ae3507c7bc15da5aafd61962).
   The [release verifier](../CONTRIBUTING.md#local-verification) builds its
@@ -69,7 +70,7 @@ shipped in [PR #70](https://github.com/black-belt-badger/ollama-client/pull/70).
 
 ## What contributors must verify
 
-Support six locked Linux GHC plans from 9.2.8 through 9.12.4, with 9.10.3 as
+Support seven locked Linux GHC plans from 9.2.8 through 9.12.5, with 9.10.3 as
 the default. Keep shipped examples runnable offline from each source archive.
 Run the seeded checkout and extracted tests and the independent installed
 consumer. Check package contents, installed visibility, and Haddock and guide

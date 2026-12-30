@@ -1,5 +1,5 @@
 name: ollama-client
-version: 0.1.0.0
+version: 0.1.1.0
 synopsis: Managed HTTP client for native Ollama operations
 description: |
   Execute prepared ollama-api operations with scoped HTTP and TLS, bounded
