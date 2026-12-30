@@ -14,7 +14,10 @@ To read the manual offline, open `docs/user/README.md` in the unpacked source ar
 ## Verified compiler compatibility
 
 Client CI covers Linux with locked Stack plans for GHC 9.2.8, 9.4.8, 9.6.7,
-9.8.4, 9.10.3 and 9.12.4. The default development plan uses GHC 9.10.3.
+9.8.4, 9.10.3, 9.12.4 and 9.12.5. GHC 9.12.5 uses the
+[opt-in LTS 25.3 plan](https://github.com/black-belt-badger/ollama-client/blob/main/CONTRIBUTING.md#lts-253-compatibility)
+for the current checkout. The default development plan uses LTS 24.67
+and GHC 9.10.3.
 Find [Client 0.1.0.0 on Hackage](https://hackage.haskell.org/package/ollama-client-0.1.0.0)
 and check the [current development plans and release status](https://github.com/black-belt-badger/ollama-client/blob/main/.agents/present.md).
 
