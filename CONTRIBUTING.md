@@ -133,9 +133,11 @@ Set `OLLAMA_VERIFY_TOOLS_GHC_BIN` to the GHC 9.10.3 bin directory for the mainta
 This is an opt-in plan. The default `./tools/verify-release` continues to use
 LTS 24.67 and GHC 9.10.3.
 
-The plan keeps the reviewed API Git revision and pins autodocodec 0.5.0.0
-and autodocodec-schema 0.2.0.1 together to match the published Client
-dependency bounds. The snapshot supplies QuickCheck 2.17.1.
+The plan keeps the reviewed API Git revision and enables the
+`modern-autodocodec` flag. LTS 25.3 supplies autodocodec 0.7.0.0,
+autodocodec-schema 0.2.0.2 and QuickCheck 2.17.1. The default profile and
+the other locked plans use the older codec pair. The automatic Cabal flag
+keeps the codec and schema dependencies paired for downstream consumers.
 
 ### Archive admission limits
 

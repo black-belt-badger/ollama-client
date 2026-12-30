@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TypeApplications #-}
@@ -10,6 +11,9 @@ import Autodocodec
   , listCodec, literalTextCodec, mapCodec, mapToDecoder, mapToEncoder, named, object, optionalField', optionalFieldWith', parseJSONVia
   , requiredField', requiredFieldWith', scientificCodec, scientificWithBoundsCodec, toJSONViaCodec, (.=)
   )
+#if MIN_VERSION_autodocodec(0,7,0)
+import Autodocodec (StringBounds (..), textWithBoundsCodec)
+#endif
 import Autodocodec.Schema (jsonSchemaVia, validateAccordingTo)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Monad (foldM, forM_, guard, unless)
@@ -264,6 +268,21 @@ spec = describe "structured output recipe" $ do
         respond "2.0" `shouldReturn` Right (CheckedReading 2)
         respond "1.0" `shouldReturn` Left Client.StructuredContentDecodeFailed
         respond "7.5" `shouldReturn` Left Client.StructuredContentDecodeFailed
+
+#if MIN_VERSION_autodocodec(0,7,0)
+  it "rejects a bounded string nested in a Chat schema before dispatch" $
+    expectSchemaRejection (runChat @BoundedText)
+  it "rejects a bounded string nested in a Generate schema before dispatch" $
+    expectSchemaRejection (runGenerate @BoundedText)
+  it "rejects a string bound hidden by a literal schema before dispatch" $
+    expectSchemaRejection (runChat @BoundedLiteral)
+  it "rejects an invalid literal hidden behind compatible reference names" $
+    expectSchemaRejection (runGenerate @NamedBoundedLiteral)
+  it "advertises only the exact value of a valid bounded literal" $ do
+    let checkSchema = (`shouldBe` JSON.object ["const" JSON..= JSON.String "ok"])
+    withReply "/api/chat" checkSchema 200 (envelope "/api/chat" "\"ok\"") (runChat @ValidBoundedLiteral)
+      `shouldReturn` Right (ValidBoundedLiteral "ok")
+#endif
 
   forM_ [("Chat", "/api/chat", runChat), ("Generate", "/api/generate", runGenerate)] $
     \(name, path, run) -> describe (name ++ " with disjoint codecs") $ do
@@ -661,6 +680,36 @@ instance HasCodec CheckedReading where
         | 1.5 <= value && value <= 2.5 = Right (CheckedReading (realToFrac value))
         | otherwise = Left "Reading outside the supported range"
       encode (CheckedReading value) = realToFrac value
+
+#if MIN_VERSION_autodocodec(0,7,0)
+newtype BoundedText = BoundedText { boundedText :: Text } deriving (Eq, Show)
+
+instance HasCodec BoundedText where
+  codec = object "Bounded text" $
+    BoundedText <$> requiredFieldWith' "label" twoCharacters .= boundedText
+
+newtype BoundedLiteral = BoundedLiteral Text deriving (Eq, Show)
+
+instance HasCodec BoundedLiteral where
+  codec = dimapCodec BoundedLiteral (\(BoundedLiteral value) -> value) (EqCodec "😀" twoCharacters)
+
+newtype NamedBoundedLiteral = NamedBoundedLiteral Text deriving (Eq, Show)
+
+instance HasCodec NamedBoundedLiteral where
+  codec = dimapCodec NamedBoundedLiteral (\(NamedBoundedLiteral value) -> value) $
+    named "Literal" (fixed (named "Literal" (fixed twoCharacters)))
+    where
+      fixed :: JSONCodec Text -> JSONCodec Text
+      fixed = EqCodec "😀"
+
+newtype ValidBoundedLiteral = ValidBoundedLiteral Text deriving (Eq, Show)
+
+instance HasCodec ValidBoundedLiteral where
+  codec = dimapCodec ValidBoundedLiteral (\(ValidBoundedLiteral value) -> value) (EqCodec "ok" twoCharacters)
+
+twoCharacters :: JSONCodec Text
+twoCharacters = textWithBoundsCodec (StringBounds (Just 2) (Just 2))
+#endif
 
 newtype BoundedCount = BoundedCount { boundedCount :: Word64 } deriving (Eq, Show)
 

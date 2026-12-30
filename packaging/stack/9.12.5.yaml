@@ -1,10 +1,10 @@
 snapshot: lts-25.3
 compiler: ghc-9.12.5
 require-stack-version: "== 3.11.1"
+flags:
+  ollama-client:
+    modern-autodocodec: true
 extra-deps:
-  # Keep the existing codec and its matching schema version together.
-  - autodocodec-0.5.0.0
-  - autodocodec-schema-0.2.0.1
   - git: https://github.com/black-belt-badger/ollama-api.git
     commit: fb718dbacd25f9a1ae3507c7bc15da5aafd61962
 packages:
