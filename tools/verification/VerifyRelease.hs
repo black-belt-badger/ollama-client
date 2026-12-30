@@ -142,7 +142,7 @@ checkPythonArchives candidate = verifyPython candidate (archive "cabal") (archiv
   where archive label = candidate </> label </> package ++ ".tar.gz"
 
 supported :: [String]
-supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4"]
+supported = ["9.2.8", "9.4.8", "9.6.7", "9.8.4", "9.10.3", "9.12.4", "9.12.5"]
 
 stackPlan :: String -> FilePath
 stackPlan "9.10.3" = "stack.yaml"

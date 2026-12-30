@@ -79,7 +79,7 @@ The checked tarball is under `cabal/hackage-docs/` in the evidence directory.
 Edit the user guides in Markdown and regenerate their bundled HTML with
 `./tools/verify-release --render-guides`. Haddock links to the HTML guides
 and shipped examples. The verifier checks the rendered anchors and compares
-the API revision in the archived package selection page with all six Stack
+the API revision in the archived package selection page with all checked-in Stack
 locks.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
@@ -98,7 +98,7 @@ hpack --force tools
 hpack --force examples/local-chat
 ```
 
-When changing the API revision, update all six library plans and their locks.
+When changing the API revision, update all checked-in library plans and their locks.
 Exercise observable behavior through `Ollama.Native.Client` and share runnable
 examples with the offline suite. Use bounded QuickCheck properties, loopback
 and short-lived fixture certificates. Keep secrets and live Ollama calls out
@@ -119,6 +119,23 @@ using C++17 and the llama.cpp GBNF implementation selected by
 Set both variables to the printed path before running the verifier. CI
 enables these checks on the default GHC job for proposed merges and main
 pushes. Other jobs and offline runs report the optional probes as pending.
+
+### LTS 25.3 compatibility
+
+With GHC 9.12.5 and Haddock on `PATH`, run the same verifier against
+`packaging/stack/9.12.5.yaml`.
+Set `OLLAMA_VERIFY_TOOLS_GHC_BIN` to the GHC 9.10.3 bin directory for the maintainer tools.
+
+```sh
+./tools/verify-release 9.12.5
+```
+
+This is an opt-in plan. The default `./tools/verify-release` continues to use
+LTS 24.67 and GHC 9.10.3.
+
+The plan keeps the reviewed API Git revision and pins autodocodec 0.5.0.0
+and autodocodec-schema 0.2.0.1 together to match the published Client
+dependency bounds. The snapshot supplies QuickCheck 2.17.1.
 
 ### Archive admission limits
 
@@ -284,7 +301,7 @@ from the checkout regression and any live run.
 
 ## Reproduce a CI job
 
-CI on Ubuntu 24.04 runs six locked plans on the exact PR head and GitHub's
+CI on Ubuntu 24.04 runs seven locked plans on the exact PR head and GitHub's
 proposed merge commit. Push jobs verify the triggering commit. From a clean
 checkout of the job's SHA, put the matrix GHC and its Haddock on `PATH`. If
 it differs from 9.10.3, set `OLLAMA_VERIFY_TOOLS_GHC_BIN` to the directory
@@ -297,7 +314,7 @@ OLLAMA_VERIFY_TOOLS_GHC_BIN=/path/to/ghc-9.10.3/bin \
 ```
 
 The default plan uses GHC 9.10.3. The other plans under `packaging/stack/`
-cover GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4 and 9.12.4. All plans keep the same API
+cover GHC 9.2.8, 9.4.8, 9.6.7, 9.8.4, 9.12.4 and 9.12.5. All plans keep the same API
 source revision. CI covers Linux.
 
 ## Review a source archive
