@@ -166,7 +166,7 @@ readerLinks =
   ]
 
 readmeBase :: String
-readmeBase = "https://github.com/black-belt-badger/ollama-client/blob/ff62d376b82ef3dfe000a9e3f56a06b215e834c3/"
+readmeBase = "https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/"
 
 checkDocs :: FilePath -> [FilePath] -> IO ()
 checkDocs root docs = do
@@ -180,7 +180,7 @@ checkDocs root docs = do
                          ".agents/agents/haskell-reviewer.md", "CONTRIBUTING.md#focused-checks",
                          "CONTRIBUTING.md#closeout"])
         , ("README.md", [readmeBase ++ manual, readmeBase ++ guide ++ "#run-chat-offline",
-                         "https://hackage.haskell.org/package/ollama-client-0.1.0.0",
+                         "https://hackage.haskell.org/package/ollama-client",
                          "https://github.com/black-belt-badger/ollama-client/blob/main/.agents/present.md"])
         ] ++ readerLinks
   forM_ (Map.keys requiredLinks) $ \name -> require (name `elem` docs) ("Missing reader page: " ++ name)
@@ -341,7 +341,7 @@ haddockSymbols =
 -- Cabal's Hackage layout includes the highlighted source for hidden modules.
 -- Stage a validated archive before changing any generated HTML.
 hackageRoot :: FilePath
-hackageRoot = "ollama-client-0.1.0.0-docs"
+hackageRoot = "ollama-client-0.1.1.0-docs"
 
 withStagedDocs :: FilePath -> FilePath -> (FilePath -> [FilePath] -> IO ()) -> IO ()
 withStagedDocs archive staging action = do

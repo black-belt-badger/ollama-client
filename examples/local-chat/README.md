@@ -5,11 +5,11 @@ Copy this directory into a fresh downstream workspace. It contains the
 and the [loopback fixture](fixture/Main.hs).
 
 For a source archive rehearsal, place the matching
-`ollama-api-0.1.3.0.tar.gz` and `ollama-client-0.1.0.0.tar.gz` beside the
+`ollama-api-0.1.3.0.tar.gz` and `ollama-client-0.1.1.0.tar.gz` beside the
 Cabal file. Create `cabal.project` in the same directory.
 
 ```cabal
-packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.0.0.tar.gz
+packages: . ollama-api-0.1.3.0.tar.gz ollama-client-0.1.1.0.tar.gz
 ```
 
 With GHC and cabal-install on your path, build and run the two executables.

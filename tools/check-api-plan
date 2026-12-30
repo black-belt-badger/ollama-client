@@ -31,7 +31,7 @@ elif [[ $# == 4 && $1 == cabal && $3 =~ ^[0-9a-f]{64}$ && $4 =~ ^[0-9a-f]{64}$ ]
         else error("Unexpected \($name) version, source or digest") end;
     if length != 1 then error("Expected one Cabal plan") else .[0]."install-plan" end
     | archive("ollama-api"; $version; $apiHash) as $api
-    | archive("ollama-client"; "0.1.0.0"; $clientHash) as $client
+    | archive("ollama-client"; "0.1.1.0"; $clientHash) as $client
     | component("ollama-client-quickstart"; "exe:ollama-chat") as $chat
     | if ($client.depends | index($api.id)) and ($chat.depends | index($api.id))
          and ($chat.depends | index($client.id))
