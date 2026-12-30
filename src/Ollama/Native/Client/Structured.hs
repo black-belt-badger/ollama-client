@@ -35,7 +35,8 @@ data StructuredOutputError
 -- content with the same codec. Generated JSON must have unique object keys.
 -- Schema derivation precedes Client admission, and generated content is
 -- decoded after the Client releases its slot.
--- Bounds on a derived JSON Schema @number@ or @string@ fail preparation before dispatch.
+-- Bounded @number@ schemas and length-bounded string codecs fail preparation
+-- before dispatch.
 runStructuredChat :: HasCodec a => Client -> Destination -> ChatInput
   -> IO (Either StructuredOutputError a)
 runStructuredChat client destination input =
@@ -50,7 +51,8 @@ runStructuredChat client destination input =
 -- content with the same codec. Generated JSON must have unique object keys.
 -- Schema derivation precedes Client admission, and generated content is
 -- decoded after the Client releases its slot.
--- Bounds on a derived JSON Schema @number@ or @string@ fail preparation before dispatch.
+-- Bounded @number@ schemas and length-bounded string codecs fail preparation
+-- before dispatch.
 runStructuredGenerate :: HasCodec a => Client -> Destination -> GenerateInput
   -> IO (Either StructuredOutputError a)
 runStructuredGenerate client destination input =

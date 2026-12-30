@@ -274,6 +274,8 @@ spec = describe "structured output recipe" $ do
     expectSchemaRejection (runChat @BoundedText)
   it "rejects a bounded string nested in a Generate schema before dispatch" $
     expectSchemaRejection (runGenerate @BoundedText)
+  it "rejects a string bound hidden by a literal schema before dispatch" $
+    expectSchemaRejection (runChat @BoundedLiteral)
 #endif
 
   forM_ [("Chat", "/api/chat", runChat), ("Generate", "/api/generate", runGenerate)] $
@@ -678,9 +680,15 @@ newtype BoundedText = BoundedText { boundedText :: Text } deriving (Eq, Show)
 
 instance HasCodec BoundedText where
   codec = object "Bounded text" $
-    BoundedText <$> requiredFieldWith' "label" label .= boundedText
-    where
-      label = textWithBoundsCodec (StringBounds (Just 2) (Just 2))
+    BoundedText <$> requiredFieldWith' "label" twoCharacters .= boundedText
+
+newtype BoundedLiteral = BoundedLiteral Text deriving (Eq, Show)
+
+instance HasCodec BoundedLiteral where
+  codec = dimapCodec BoundedLiteral (\(BoundedLiteral value) -> value) (EqCodec "😀" twoCharacters)
+
+twoCharacters :: JSONCodec Text
+twoCharacters = textWithBoundsCodec (StringBounds (Just 2) (Just 2))
 #endif
 
 newtype BoundedCount = BoundedCount { boundedCount :: Word64 } deriving (Eq, Show)

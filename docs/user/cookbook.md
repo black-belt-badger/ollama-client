@@ -68,9 +68,11 @@ For both helpers, a derived JSON Schema `number` with a minimum or maximum
 fails preparation. The pinned Ollama grammar converter ignores these bounds.
 Unbounded `number` schemas remain available. To enforce a fractional range
 at decode time, use an unbounded numeric codec with a validating decoder.
-With Autodocodec 0.7, derived string length bounds also fail preparation.
-The pinned converter can count JSON escapes as multiple characters. Use an
-unbounded string codec with a validating decoder to check the decoded length.
+With Autodocodec 0.7, string codecs with length bounds fail preparation even
+inside a literal codec. The pinned converter can count JSON escapes as
+multiple characters. Use an unbounded string codec with a validating decoder
+to check the decoded length, or a literal codec over an unbounded string for
+an exact value.
 
 `InvalidStructuredSchema` means schema preparation failed before admission,
 including for unsupported bounds, intersections, conflicting names
