@@ -5,20 +5,6 @@
 
 packages:
 - completed:
-    hackage: autodocodec-0.5.0.0@sha256:3331f8a63f20db97ad742476d8b2492453fd2d35039993f147e2fc837c419a63,1595
-    pantry-tree:
-      sha256: 3a267a08af63e7f4f571d21c8b0f58fb9e5ff7f6e8424cb08712a14139b7cdd3
-      size: 762
-  original:
-    hackage: autodocodec-0.5.0.0
-- completed:
-    hackage: autodocodec-schema-0.2.0.1@sha256:d6795f1176b3040564637b13716d792c9e5a3ccdf2fd890c3ae1f57aaf74ef11,1111
-    pantry-tree:
-      sha256: 2b1bfcb8ce455a5581f3f46b6e9fae31c2428b41d875ce4d3241cf70e732510e
-      size: 235
-  original:
-    hackage: autodocodec-schema-0.2.0.1
-- completed:
     commit: fb718dbacd25f9a1ae3507c7bc15da5aafd61962
     git: https://github.com/black-belt-badger/ollama-api.git
     name: ollama-api

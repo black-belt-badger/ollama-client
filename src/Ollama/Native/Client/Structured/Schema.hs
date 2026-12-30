@@ -1,4 +1,5 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
@@ -396,6 +397,11 @@ renderSchema ids schema = case schema of
   -- The pinned converter ignores minimum and maximum on number schemas.
   NumberSchema (Bounds Nothing Nothing) -> pure (toJSON schema)
   NumberSchema _ -> Nothing
+#if MIN_VERSION_autodocodec(0,7,0)
+  -- The pinned converter can count JSON escapes as multiple characters.
+  StringSchema (Codec.StringBounds Nothing Nothing) -> pure (toJSON schema)
+  StringSchema _ -> Nothing
+#endif
   RefSchema name -> toJSON . RefSchema <$> Map.lookup name ids
   WithDefSchema _ _ -> Nothing
   _ -> pure (toJSON schema)
@@ -521,7 +527,7 @@ checkCodec ancestors codec = case codec of
   ApCodec fields field -> checkCodec ancestors fields >> checkCodec ancestors field
   NullCodec -> pure ()
   BoolCodec _ -> pure ()
-  StringCodec _ -> pure ()
+  StringCodec {} -> pure ()
   IntegerCodec _ _ -> pure ()
   NumberCodec _ _ -> pure ()
   ValueCodec -> pure ()
