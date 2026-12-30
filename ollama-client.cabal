@@ -21,7 +21,7 @@ license:        MIT
 license-file:   LICENSE
 build-type:     Simple
 tested-with:
-    GHC == 9.2.8, GHC == 9.4.8, GHC == 9.6.7, GHC == 9.8.4, GHC == 9.10.3, GHC == 9.12.4
+    GHC == 9.2.8, GHC == 9.4.8, GHC == 9.6.7, GHC == 9.8.4, GHC == 9.10.3, GHC == 9.12.4, GHC == 9.12.5
 extra-source-files:
     package.yaml
     packaging/consumer/Main.hs
@@ -148,7 +148,7 @@ test-suite client-spec
   build-tool-depends:
       hspec-discover:hspec-discover >=2.11.18 && <2.12
   build-depends:
-      QuickCheck >=2.15.0.1 && <2.16
+      QuickCheck >=2.15.0.1 && <2.18
     , aeson ==2.2.*
     , async ==2.2.*
     , autodocodec >=0.5.0.0 && <0.6
