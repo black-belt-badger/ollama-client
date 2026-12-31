@@ -54,9 +54,11 @@ results in `checkout-tests.log`. Run `./tools/check-test-isolation` to replay
 release verification under local Stack and Hspec settings that request a
 dry run or filter the suite. The verifier checks the API builder inventory
 against the locked API unit, and checks checkout links and rendered Haddock.
-It stages fresh Cabal and Stack `sdist` archives after checking gzip and TAR
-integrity, the Cabal inventory and checkout file bytes. The Cabal inventory
-and archive commands ignore parent Cabal projects. The verifier checks links
+The maintainer plan pins `source-archive` at
+`b1518eeb1f51e141ad119fe646b0c6c77e325efa`. Its Ollama policy verifies
+gzip and TAR integrity, the Client's Cabal inventory and checkout file
+bytes, then stages both `sdist` archives in fresh directories. The Cabal
+inventory and archive commands ignore parent Cabal projects. The verifier checks links
 in both extracted archives and configures the Cabal extraction once to test,
 generate Haddock, copy and register the library. It compiles and runs the
 independent example consumer with the locked API and exercises negative
@@ -83,8 +85,8 @@ the API revision in the archived package selection page with all checked-in Stac
 locks.
 
 Use `./tools/verify-release --archive-fixtures` to run the archive regression
-cases alone. Replay them in the Ollama and SEC EDGAR API and Client repositories
-when changing the shared archive code. A 90-second process watchdog covers
+cases alone. The fixtures exercise the shared source policy and the local
+Haddock reviewer with its separate limits. A 90-second process watchdog covers
 the archive fixtures, including cancellation before a FIFO writer connects
 and after it supplies a partial gzip header. Both parsing and snapshotting
 must stop without waiting for more input or leaving a partial snapshot.

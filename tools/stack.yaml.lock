@@ -3,7 +3,20 @@
 # For more information, please see the documentation at:
 #   https://docs.haskellstack.org/en/stable/topics/lock_files
 
-packages: []
+packages:
+- completed:
+    commit: b1518eeb1f51e141ad119fe646b0c6c77e325efa
+    git: https://github.com/black-belt-badger/haskell-verification-tools.git
+    name: source-archive
+    pantry-tree:
+      sha256: d4e0160d8516f6740ac1328289f22fdfaf608e0f7fc014b2e27c207e51ab938a
+      size: 288
+    subdir: source-archive
+    version: 0.1.0.0
+  original:
+    commit: b1518eeb1f51e141ad119fe646b0c6c77e325efa
+    git: https://github.com/black-belt-badger/haskell-verification-tools.git
+    subdir: source-archive
 snapshots:
 - completed:
     sha256: 41f9239dc333bda1509499cc8449dd196a10b2c78cb0a0ceed63a0eedb2bea2c

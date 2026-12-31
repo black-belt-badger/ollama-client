@@ -18,11 +18,12 @@ executables:
     other-modules: [PythonGuard]
     dependencies: [containers]
   check-package:
+    ghc-options: -threaded
     main: CheckPackage.hs
     source-dirs: [verification, common]
     other-modules:
       - CheckDocs
       - DocLinks
-      - SourceArchive
+      - DocumentationArchive
       - SourceArchiveFixtures
-    dependencies: [bytestring, cmark-gfm, containers, network-uri, tagsoup, text, zlib]
+    dependencies: [bytestring, cmark-gfm, containers, network-uri, source-archive, tagsoup, text, zlib]

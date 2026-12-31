@@ -15,12 +15,12 @@ executable check-package
   other-modules:
       CheckDocs
       DocLinks
-      SourceArchive
+      DocumentationArchive
       SourceArchiveFixtures
   hs-source-dirs:
       verification
       common
-  ghc-options: -Wall -Wcompat -Werror
+  ghc-options: -Wall -Wcompat -Werror -threaded
   build-depends:
       base ==4.20.*
     , bytestring
@@ -30,6 +30,7 @@ executable check-package
     , filepath
     , network-uri
     , process
+    , source-archive
     , tagsoup
     , text
     , unix

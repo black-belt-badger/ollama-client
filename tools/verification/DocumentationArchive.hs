@@ -1,14 +1,5 @@
--- Keep this tooling module and SourceArchiveFixtures.hs in sync across the
--- Ollama and SEC EDGAR API and client repositories.
-module SourceArchive
-  ( Archive
-  , againstReference
-  , againstSource
-  , documentationTree
-  , fileNames
-  , snapshotArchive
-  , stageArchive
-  ) where
+-- Haddock archives use their own inventory and admission limits.
+module DocumentationArchive (Archive, documentationTree, fileNames, stageArchive) where
 
 import qualified Codec.Compression.Zlib.Internal as Zlib
 import Control.Exception (bracket)
@@ -24,52 +15,17 @@ import qualified Data.Set as Set
 import Foreign.C.Error (Errno (..), eAGAIN, eWOULDBLOCK)
 import GHC.Conc (threadWaitRead)
 import GHC.IO.Exception (ioe_errno)
-import System.Directory (createDirectoryIfMissing, listDirectory, removePathForcibly, renameFile)
+import System.Directory (createDirectoryIfMissing, listDirectory)
 import System.FilePath.Posix ((</>), takeDirectory)
-import System.IO (IOMode (WriteMode), withBinaryFile)
 import System.IO.Error (catchIOError, isEOFError)
-import System.Posix.Files (getFdStatus, getSymbolicLinkStatus, isDirectory, isNamedPipe, isRegularFile, setFileMode)
+import System.Posix.Files (getFdStatus, getSymbolicLinkStatus, isDirectory, isNamedPipe, setFileMode)
 import System.Posix.IO (OpenFileFlags (cloexec, nonBlock), OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd)
 import qualified System.Posix.IO.ByteString as Posix
-import System.Posix.Temp (mkdtemp)
 import System.Posix.Types (Fd)
 
 data Member = Directory | Regular Bool Bytes.ByteString
 
 newtype Archive = Archive (Map.Map FilePath Member)
-
-againstReference :: FilePath -> FilePath -> IO Archive
-againstReference reference candidate = do
-  Archive expected <- readArchive sourceFileLimit reference
-  actual@(Archive members) <- readArchive sourceFileLimit candidate
-  checkInventory (Map.keysSet expected) (Map.keysSet members)
-  forM_ (Map.toList expected) $ \(name, wanted) ->
-    case (wanted, Map.lookup name members) of
-      (Directory, Just Directory) -> pure ()
-      (Regular _ contents, Just (Regular _ bytes)) -> do
-        require (Bytes.length contents == Bytes.length bytes) ("Archive member size differs: " ++ name)
-        require (contents == bytes) ("Archive contents differ: " ++ name)
-      _ -> fail ("Archive member type differs: " ++ name)
-  pure actual
-
--- Stack and Cabal can differ in which ancestor directories they record.
--- Derive the permitted directories from the exact list of package files.
-againstSource :: FilePath -> FilePath -> [FilePath] -> FilePath -> IO Archive
-againstSource root top paths candidate = do
-  actual@(Archive members) <- readArchive sourceFileLimit candidate
-  let expected = Set.fromList (map (top </>) paths)
-      directories = Set.fromList (concatMap parents (Set.toList expected))
-  checkInventory expected (Set.fromList (fileNames actual))
-  forM_ (Map.toList members) $ \(name, member) ->
-    case member of
-      Directory -> require (Set.member name directories) ("Unexpected archive directory: " ++ name)
-      Regular _ bytes -> do
-        let source = root </> drop (length top + 1) name
-        status <- getSymbolicLinkStatus source
-        require (isRegularFile status) ("Expected regular source file: " ++ source)
-        contents <- Bytes.readFile source
-        require (contents == bytes) ("Archive contents differ: " ++ name)
-  pure actual
 
 documentationTree :: FilePath -> FilePath -> IO Archive
 documentationTree top candidate = do
@@ -103,15 +59,7 @@ stageArchive destination (Archive members) = do
         setFileMode path (if executable then 0o755 else 0o644)
   pure (Map.keys members)
 
-checkInventory :: Set.Set FilePath -> Set.Set FilePath -> IO ()
-checkInventory expected actual = do
-  let extra = Set.difference actual expected
-      missing = Set.difference expected actual
-  require (Set.null extra) ("Unexpected archive paths: " ++ show (Set.toList extra))
-  require (Set.null missing) ("Missing archive paths: " ++ show (Set.toList missing))
-
-sourceFileLimit, documentationFileLimit, maxCompressedBytes, maxExpandedBytes, maxMemberBytes :: Int
-sourceFileLimit = 128
+documentationFileLimit, maxCompressedBytes, maxExpandedBytes, maxMemberBytes :: Int
 documentationFileLimit = 256
 maxCompressedBytes = 8 * 1024 * 1024
 maxExpandedBytes = 32 * 1024 * 1024
@@ -139,21 +87,6 @@ readCompressedChunk fd remaining = do
   chunk <- readChunk
   require (Bytes.length chunk <= remaining) "Archive resource limit: compressed input exceeds 8 MiB"
   pure chunk
-
--- The destination is inside the driver's private work directory. Publish
--- the snapshot only after EOF and remove partial copies on refusal.
-snapshotArchive :: FilePath -> FilePath -> IO ()
-snapshotArchive input destination =
-  bracket (mkdtemp (takeDirectory destination </> ".archive-snapshot.")) removePathForcibly $ \work -> do
-    let snapshot = work </> "archive.tar.gz"
-        copy source target remaining = do
-          chunk <- readCompressedChunk source remaining
-          unless (Bytes.null chunk) $ do
-            Bytes.hPut target chunk
-            copy source target (remaining - Bytes.length chunk)
-    withArchiveInput input $ \source ->
-      withBinaryFile snapshot WriteMode $ \target -> copy source target maxCompressedBytes
-    renameFile snapshot destination
 
 readArchive :: Int -> FilePath -> IO Archive
 readArchive maxFiles path = withArchiveInput path $ \fd -> do
