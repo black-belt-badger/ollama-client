@@ -4,5 +4,5 @@ require-stack-version: "== 3.11.1"
 packages: [.]
 extra-deps:
   - git: https://github.com/black-belt-badger/haskell-verification-tools.git
-    commit: cc4356b55854d5daab1cca5e33d0de0033c88d1b
+    commit: 11232715bd78db23b829c31a31bfcd56319689dd
     subdirs: [quint-tlc]
