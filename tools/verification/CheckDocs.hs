@@ -17,7 +17,7 @@ import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import DocLinks (decodePercent, isExternalLink, readUtf8)
-import SourceArchive (documentationTree, fileNames, stageArchive)
+import DocumentationArchive (documentationTree, fileNames, stageArchive)
 import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesFileExist,
                          getTemporaryDirectory, listDirectory, removeFile, removePathForcibly)
 import System.Exit (ExitCode (..), die)

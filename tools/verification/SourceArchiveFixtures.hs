@@ -1,4 +1,4 @@
-module SourceArchiveFixtures (archiveFixtures, archiveFixturesWith) where
+module SourceArchiveFixtures (archiveFixtures) where
 
 import qualified Codec.Compression.Zlib as Zlib
 import Control.Exception (IOException, bracket, try)
@@ -8,7 +8,7 @@ import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Lazy as Lazy
 import Data.Bits ((.&.), (.|.), xor)
 import Data.List (isInfixOf)
-import SourceArchive (Archive, againstReference, againstSource, documentationTree, fileNames, snapshotArchive, stageArchive)
+import qualified DocumentationArchive as Docs
 import System.Directory
   ( createDirectory, createDirectoryIfMissing, doesPathExist, getTemporaryDirectory, listDirectory
   , removeFile, removePathForcibly )
@@ -20,12 +20,10 @@ import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (std_out), StdStream (UseHandle), callProcess, proc, withCreateProcess, waitForProcess)
 import System.Timeout (timeout)
 import Text.Printf (printf)
+import qualified Verification.Archive.Source as Source
 
 archiveFixtures :: IO ()
-archiveFixtures = archiveFixturesWith []
-
-archiveFixturesWith :: [FilePath -> FilePath -> FilePath -> IO ()] -> IO ()
-archiveFixturesWith entryPoints = do
+archiveFixtures = do
   temporary <- getTemporaryDirectory
   bracket (mkdtemp (temporary </> "archive-fixtures.")) removePathForcibly $ \work -> do
     let ref = work </> "reference.tar.gz"
@@ -39,10 +37,10 @@ archiveFixturesWith entryPoints = do
         block = Bytes.replicate 512 0
         writeTar destination bytes = Bytes.writeFile raw bytes >> compress raw destination
         checkers =
-          [ stageVerified (againstReference ref)
-          , stageVerified (againstSource work "package" ["README.md"])
-          ] ++ map ($ ref) entryPoints
-        gzipCheckers = stageVerified (documentationTree "package") : checkers
+          [ stageSource (Source.againstReference Source.Ollama ref)
+          , stageSource (Source.againstSource Source.Ollama work "package" ["README.md"])
+          ]
+        gzipCheckers = stageDocs "package" : checkers
     Bytes.writeFile (work </> "README.md") contents
     writeTar ref (members <> end)
     original <- Bytes.readFile ref
@@ -74,7 +72,7 @@ archiveFixturesWith entryPoints = do
       Bytes.writeFile candidate valid
       forM_ (zip [(1 :: Int)..] gzipCheckers) $ \(index, verify) -> do
         let destination = work </> (label ++ "-" ++ show index)
-        verify candidate destination
+        _ <- verify candidate destination
         actual <- Bytes.readFile (destination </> "package/README.md")
         unless (actual == contents) (fail "Valid archive did not stage the expected bytes")
 
@@ -86,12 +84,12 @@ archiveFixturesWith entryPoints = do
         snapshot = snapshotDir </> "candidate.tar.gz"
     createDirectory snapshotDir
     Bytes.writeFile candidate exact
-    snapshotArchive candidate snapshot
+    Source.copyArchive Source.Ollama candidate snapshot
     actual <- Bytes.readFile snapshot
     unless (actual == exact) (fail "Candidate snapshot differs at the compressed input limit")
     removeFile snapshot
     Bytes.writeFile candidate over
-    rejectArchive (snapshotArchive candidate snapshot) snapshot
+    rejectArchive (Source.copyArchive Source.Ollama candidate snapshot) snapshot
       "candidate snapshot over limit" "Archive resource limit: compressed input exceeds 8 MiB"
     leftovers <- listDirectory snapshotDir
     unless (null leftovers) (fail "Archive snapshot refusal left a partial copy")
@@ -105,7 +103,8 @@ archiveFixturesWith entryPoints = do
     createNamedPipe fifo 0o600
     -- Exercise both the initial wait and a read after a short gzip prefix.
     -- The driver separately bounds this process if the runtime cannot cancel.
-    forM_ [("snapshot", snapshotArchive fifo snapshot), ("parser", void (documentationTree "package" fifo))] $
+    forM_ [("snapshot", Source.copyArchive Source.Ollama fifo snapshot), ("Haddock parser", void (Docs.documentationTree "package" fifo))
+          , ("source parser", void (Source.againstSource Source.Ollama work "package" ["README.md"] fifo))] $
       \(label, readInput) -> do
         let expectCancellation phase = do
               result <- timeout 150000 readInput
@@ -118,13 +117,12 @@ archiveFixturesWith entryPoints = do
           hFlush writer
           expectCancellation "idle writer"
     checkInputConsumption candidate fifo unread $
-      rejectArchive (snapshotArchive fifo snapshot) snapshot "snapshot input consumption" streamLimitError
+      rejectArchive (Source.copyArchive Source.Ollama fifo snapshot) snapshot "snapshot input consumption" streamLimitError
     remainingSnapshots <- listDirectory snapshotDir
     unless (null remainingSnapshots) (fail "Oversized archive stream left a partial copy")
     let destination = work </> "rejected-stream"
-    checkInputConsumption candidate fifo unread $
-      rejectArchive (stageVerified (documentationTree "package") fifo destination)
-        destination "parser input consumption" streamLimitError
+    forM_ gzipCheckers $ \verify -> checkInputConsumption candidate fifo unread $
+      rejectArchive (verify fifo destination) destination "parser input consumption" streamLimitError
     -- The same ordinary tar in another compression format must fail before staging.
     Lazy.writeFile candidate (Zlib.compress (Lazy.fromStrict (members <> end)))
     reject gzipCheckers "zlib format" "Invalid gzip stream"
@@ -187,7 +185,11 @@ modeFixtures work writeTar candidate = do
       directory = tarHeader "package/" '5' 0
       file = regular "package/script.sh" script
       end = Bytes.replicate 1024 0
-      verify = [againstReference reference, againstSource work "package" ["script.sh"], documentationTree "package"]
+      verify =
+        [ stageSource (Source.againstReference Source.Ollama reference)
+        , stageSource (Source.againstSource Source.Ollama work "package" ["script.sh"])
+        , stageDocs "package"
+        ]
       permissions path = (.&. 0o7777) . fileMode <$> getFileStatus path
       withFieldMode mode bytes =
         let (header, payload) = Bytes.splitAt 512 bytes
@@ -212,7 +214,7 @@ modeFixtures work writeTar candidate = do
     forM_ [(0o644, 0o644), (0o400, 0o644), (0o445, 0o644), (0o700, 0o755), (0o755, 0o755)] $ \(mode, stagedMode) -> do
       writeTar candidate (withFieldMode (modeField 0o500) directory <> withFieldMode (modeField mode) file <> end)
       forM_ verify $ \check -> do
-        stageVerified check candidate destination
+        _ <- check candidate destination
         let parent = destination </> "package"
             path = parent </> "script.sh"
         actualMode <- permissions path
@@ -223,8 +225,8 @@ modeFixtures work writeTar candidate = do
   forM_ invalid $ \(label, members, diagnostic) -> do
     writeTar candidate (members <> end)
     forM_ verify $ \check ->
-      rejectArchive (stageVerified check candidate destination) destination label diagnostic
-    rejectArchive (stageVerified (againstReference candidate) reference destination) destination label diagnostic
+      rejectArchive (check candidate destination) destination label diagnostic
+    rejectArchive (stageSource (Source.againstReference Source.Ollama candidate) reference destination) destination label diagnostic
 
 budgetFixtures :: FilePath -> (Bytes.ByteString -> IO ()) -> FilePath -> IO ()
 budgetFixtures work writeTar candidate = do
@@ -234,15 +236,13 @@ budgetFixtures work writeTar candidate = do
       paths = ["d" ++ show n </> "file" | n <- [1 :: Int .. 257]]
       emptyFiles = map (\path -> regular ("package" </> path) Bytes.empty) paths
       directories = map (\path -> tarHeader ("package" </> takeDirectory path ++ "/") '5' 0) paths
-      docs = documentationTree "package"
+      docs = stageDocs "package"
       accept verify count = do
-        archive <- verify candidate
-        unless (length (fileNames archive) == count) (fail "Unexpected boundary file count")
-        createDirectory destination
-        void (stageArchive destination archive)
+        pathsStaged <- verify candidate destination
+        unless (length pathsStaged == count) (fail "Unexpected boundary file count")
         removePathForcibly destination
-      reject verify = rejectArchive (stageVerified verify candidate destination) destination
-      source = againstSource work "package" (take 128 paths)
+      reject verify = rejectArchive (verify candidate destination) destination
+      source = stageSource (Source.againstSource Source.Ollama work "package" (take 128 paths))
   forM_ (take 128 paths) $ \path -> do
     createDirectoryIfMissing True (takeDirectory (work </> path))
     Bytes.writeFile (work </> path) Bytes.empty
@@ -269,7 +269,7 @@ budgetFixtures work writeTar candidate = do
   let large = Bytes.replicate (16 * 1024 * 1024) 0
       largeArchive = root <> regular "package/large" large <> end
       expanded = largeArchive <> Bytes.replicate (32 * 1024 * 1024 - Bytes.length largeArchive) 0
-      largeSource = againstSource work "package" ["large"]
+      largeSource = stageSource (Source.againstSource Source.Ollama work "package" ["large"])
       both = [largeSource, docs]
   Bytes.writeFile (work </> "large") large
   writeTar largeArchive
@@ -281,7 +281,7 @@ budgetFixtures work writeTar candidate = do
   writeTar (Bytes.snoc expanded 0)
   forM_ both $ \verify -> reject verify "expanded TAR over limit" "Archive resource limit: expanded TAR exceeds 32 MiB"
 
-rejectArchive :: IO () -> FilePath -> String -> String -> IO ()
+rejectArchive :: IO a -> FilePath -> String -> String -> IO ()
 rejectArchive verify destination label diagnostic = do
   result <- try verify
   case result of
@@ -292,11 +292,18 @@ rejectArchive verify destination label diagnostic = do
   exists <- doesPathExist destination
   when exists (fail (label ++ ": staged a rejected archive"))
 
-stageVerified :: (FilePath -> IO Archive) -> FilePath -> FilePath -> IO ()
-stageVerified verify candidate destination = do
+stageSource :: (FilePath -> IO Source.Archive) -> FilePath -> FilePath -> IO [FilePath]
+stageSource verify candidate destination = do
   archive <- verify candidate
+  _ <- Source.stageArchive destination archive
+  pure (Source.fileNames archive)
+
+stageDocs :: FilePath -> FilePath -> FilePath -> IO [FilePath]
+stageDocs top candidate destination = do
+  archive <- Docs.documentationTree top candidate
   createDirectory destination
-  void (stageArchive destination archive)
+  _ <- Docs.stageArchive destination archive
+  pure (Docs.fileNames archive)
 
 flipByte :: Int -> Bytes.ByteString -> Bytes.ByteString
 flipByte offset bytes =

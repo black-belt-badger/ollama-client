@@ -3,3 +3,7 @@ compiler: ghc-9.10.3
 require-stack-version: "== 3.11.1"
 packages:
   - .
+extra-deps:
+  - git: https://github.com/black-belt-badger/haskell-verification-tools.git
+    commit: b1518eeb1f51e141ad119fe646b0c6c77e325efa
+    subdirs: [source-archive]
