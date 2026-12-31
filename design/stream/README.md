@@ -17,9 +17,9 @@ Apalache over loopback. Apalache's pinned archive supplies the TLC
 explicit-state checker. Only the separate [CI job](../../.github/workflows/ci.yml)
 needs these tools. They stay outside the Haskell package and its build.
 
-The [tools-only Stack project](../../tools/stream/stack.yaml) pins the public
-`quint-tlc` runner by full Git commit. The Stream model and its witness
-assertions live in this repository.
+The [tools-only Stack project](../../tools/stream/stack.yaml) pins
+[`quint-tlc` at `1123271`](https://github.com/black-belt-badger/haskell-verification-tools/tree/11232715bd78db23b829c31a31bfcd56319689dd/quint-tlc).
+The Stream model and its witness assertions live in this repository.
 
 ## Bounds and assumptions
 
