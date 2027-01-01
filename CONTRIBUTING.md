@@ -67,8 +67,15 @@ app and checks its loopback transcript against the installed package.
 
 The default GHC run checks the [Python inventory](#check-the-python-inventory)
 against the Git index and both admitted archives before installing the consumer.
-It also generates Hackage-format Haddock from the Cabal source
-extraction. In a validated staging tree it repairs generated instance links and
+Before generating and packaging Hackage-format Haddock, it checks that the
+admitted Cabal archive's public library exposes `Ollama.Native.Client`
+as declared in `tools/haddock-coverage.json`. This check reuses the
+`haddock-bundles` pin at `f81c1c489d1acadd9639faedfbecd6458b52d49e`
+from `tools/published-docs/stack.yaml`. The coverage check uses the archive
+digest, target, GHC version and the same `modern-autodocodec=false` flag as
+the primary Haddock build. A mismatch stops the verifier before packaging.
+
+In a validated staging tree the verifier repairs generated instance links and
 omits the private Cabal Paths source page, which embeds local installation
 directories. It checks every repacked member for machine-local paths and
 verifies the file and fragment links in a fresh extraction.
