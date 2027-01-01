@@ -10,6 +10,7 @@ import System.Directory
 import System.Environment (getArgs, getEnv, getEnvironment, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode(..))
 import System.FilePath ((</>), normalise, takeDirectory, takeExtension)
+import System.Info (arch, os)
 import System.IO (hPutStr, stderr)
 import System.Posix.Temp (mkdtemp)
 import System.Process (callProcess, readProcess, readProcessWithExitCode)
@@ -130,7 +131,7 @@ verifyRelease args = do
     checkPackage ["docs", staged archiveDir </> package, archiveDocs]
     copyFile inventory (archiveDir </> "contents.txt")
   when (version == "9.10.3") (checkPythonArchives candidate)
-  verifyConsumer cabalDir snapshotDB snapshotBin apiUnit warnings (version == "9.10.3")
+  verifyConsumer cabalDir snapshotDB snapshotBin apiUnit warnings version
   callProcess "git" ["diff", "--exit-code", "--", "stack.yaml.lock", "packaging/stack"]
   putStrLn ("Verified both archives and the Cabal archive consumer at Git revision " ++ revision)
 
@@ -268,8 +269,8 @@ packageUnit dbs name = do
     [unit] -> pure unit
     _ -> fail ("Expected one registered unit of " ++ name ++ ", found " ++ show units)
 
-verifyConsumer :: FilePath -> FilePath -> FilePath -> String -> [String] -> Bool -> IO ()
-verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDocs = do
+verifyConsumer :: FilePath -> FilePath -> FilePath -> String -> [String] -> String -> IO ()
+verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings compiler = do
   checkout <- getCurrentDirectory
   let source = archiveDir </> "staged" </> package
       installed = archiveDir </> "pkgdb"
@@ -277,6 +278,9 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDo
       html = prefix </> "haddock"
       consumer = archiveDir </> "consumer"
       conf = archiveDir </> "ollama-client.conf"
+      descriptor = source </> "ollama-client.cabal"
+      buildHackageDocs = compiler == "9.10.3"
+      codecFlag = "modern-autodocodec"
       -- The pinned API is registered in the locked snapshot. The checkout
       -- Client lives in a separate package DB that is invisible here.
       databases = [snapshotDB, installed]
@@ -287,12 +291,21 @@ verifyConsumer archiveDir snapshotDB snapshotBin apiUnit warnings buildHackageDo
                    "--dependency=ollama-api=" ++ apiUnit,
                    "--package-db=clear", "--package-db=global"]
         ++ map ("--package-db=" ++) databases
+  when buildHackageDocs $ do
+    let archive = archiveDir </> package ++ ".tar.gz"
+    revision <- takeWhile (not . isSpace) <$> readProcess "sha256sum" ["--", archive] ""
+    callProcess (checkout </> "tools/haddock-bundles")
+      [ "--policy", checkout </> "tools/haddock-coverage.json"
+      , "check-coverage", descriptor, "lib", revision, arch ++ "-" ++ os, "ghc-" ++ compiler
+      , "--flag", codecFlag ++ "=false"
+      ]
   callProcess "ghc-pkg" ["init", installed]
   withCurrentDirectory source $ do
     manifest <- readFile "ollama-client.cabal"
     unless (all (not . ("executable " `isPrefixOf`)) (lines manifest)) (fail "archive defines an executable")
     writeFile "Setup.hs" "import Distribution.Simple (defaultMain)\nmain :: IO ()\nmain = defaultMain\n"
-    setup "configure" (["--enable-tests", "--htmldir=" ++ html] ++ configure)
+    setup "configure" (["--enable-tests", "--htmldir=" ++ html]
+      ++ ["--flags=-" ++ codecFlag | buildHackageDocs] ++ configure)
     setup "build" []
     setup "test" ("--show-details=always" : map ("--test-option=" ++) hspecOptions)
     setup "haddock" []

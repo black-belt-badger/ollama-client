@@ -1,0 +1,19 @@
+{
+  "pairedPrefix": "ollama-",
+  "packages": [
+    {
+      "name": "ollama-client",
+      "publicModules": ["Ollama.Native.Client"],
+      "pathsPage": "",
+      "privateLink": {
+        "file": "",
+        "page": "",
+        "requiredLink": "",
+        "oldTarget": ""
+      },
+      "crossLinks": []
+    }
+  ],
+  "requiredAssets": [],
+  "baseMethods": {}
+}

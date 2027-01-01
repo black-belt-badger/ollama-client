@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export GHC_ENVIRONMENT=-
+unset GHC_PACKAGE_PATH STACK_YAML
+
+tools_path=${OLLAMA_VERIFY_TOOLS_GHC_BIN:+${OLLAMA_VERIFY_TOOLS_GHC_BIN}:}$PATH
+plan=(stack --stack-yaml "$root/tools/published-docs/stack.yaml" --system-ghc --no-install-ghc --lock-file error-on-write)
+snapshot=$(PATH="$tools_path" "${plan[@]}" path --snapshot-install-root)
+checker="$snapshot/bin/haddock-bundles"
+if [[ ! -x $checker ]]; then
+  PATH="$tools_path" "${plan[@]}" build --no-copy-bins haddock-bundles
+fi
+
+exec "$checker" "$@"
