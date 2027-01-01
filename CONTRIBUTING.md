@@ -268,6 +268,33 @@ checkout for tool pins, offline setup, bounds, traces and the test map.
 Run the focused suite above with `--match='controlled stream reader'` for
 the corresponding Haskell examples.
 
+### Check the published Chat link
+
+From the checkout root, run the offline replay with Bash, `jq` and the
+maintainer toolchain.
+
+```sh
+./tools/check-published-docs
+```
+
+The separate `tools/published-docs/stack.yaml` plan pins `haddock-bundles`
+at `f81c1c489d1acadd9639faedfbecd6458b52d49e`. The replay checks the published
+0.1.1.0 README's **Run Chat offline** link against the expected rendered
+anchor at the pinned guide revision. It refuses an allowed redirect to a
+stale revision even when that page returns HTTP 200, and separately
+refuses the expected page when its rendered anchor is missing.
+
+To check the actual published page, opt in to anonymous HTTPS:
+
+```sh
+./tools/check-published-docs --live
+```
+
+First use can download and build the locked tool. The replay uses local
+responses once the tool is installed. When changing the published README
+or guide revision, review `tools/published-docs/policy.json` and update its
+versioned destinations and response fixture together.
+
 ## Check a downstream candidate
 
 The verifier's `--candidate` selects a **Client** archive and retains the

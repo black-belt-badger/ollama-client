@@ -1,0 +1,15 @@
+{
+  "entry": "https://hackage.haskell.org/package/ollama-client-0.1.1.0#readme",
+  "entryFinal": "https://hackage.haskell.org/package/ollama-client-0.1.1.0#readme",
+  "allowed": [
+    "https://hackage.haskell.org/package/ollama-client-0.1.1.0",
+    "https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/docs/user/public-client-guide.md"
+  ],
+  "links": [
+    {
+      "href": "https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/docs/user/public-client-guide.md#run-chat-offline",
+      "final": "https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/docs/user/public-client-guide.md#run-chat-offline",
+      "anchorId": "user-content-run-chat-offline"
+    }
+  ]
+}

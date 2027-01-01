@@ -1,0 +1,12 @@
+{
+  "https://hackage.haskell.org/package/ollama-client-0.1.1.0": {
+    "status": 200,
+    "contentType": "text/html; charset=utf-8",
+    "body": "<base href=\"https://hackage.haskell.org/package/ollama-client-0.1.1.0/\"><h2 id=\"readme\">README</h2><a href=\"https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/docs/user/public-client-guide.md#run-chat-offline\">Run chat offline</a>"
+  },
+  "https://github.com/black-belt-badger/ollama-client/blob/29bafd160ebee02b8ef1e19b397b83e898f95d49/docs/user/public-client-guide.md": {
+    "status": 200,
+    "contentType": "text/html; charset=utf-8",
+    "body": "<h2 id=\"user-content-run-chat-offline\">Run chat offline</h2>"
+  }
+}

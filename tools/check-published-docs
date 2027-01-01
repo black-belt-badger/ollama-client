@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+IFS=$'\n\t'
+
+if (( $# > 1 )) || [[ $# == 1 && $1 != --live ]]; then
+  printf '%s\n' 'Usage: tools/check-published-docs [--live]' >&2
+  exit 2
+fi
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+export GHC_ENVIRONMENT=-
+unset GHC_PACKAGE_PATH STACK_YAML
+
+tools_path=${OLLAMA_VERIFY_TOOLS_GHC_BIN:+${OLLAMA_VERIFY_TOOLS_GHC_BIN}:}$PATH
+plan=(stack --stack-yaml tools/published-docs/stack.yaml --system-ghc --no-install-ghc --lock-file error-on-write)
+snapshot=$(PATH="$tools_path" "${plan[@]}" path --snapshot-install-root)
+checker="$snapshot/bin/haddock-bundles"
+if [[ ! -x $checker ]]; then
+  PATH="$tools_path" "${plan[@]}" build --no-copy-bins haddock-bundles
+fi
+
+policy=tools/published-docs/policy.json
+if [[ ${1:-} == --live ]]; then
+  exec "$checker" check-published "$policy" --live
+fi
+
+responses=tools/published-docs/responses.json
+href=$(jq -er '.links[0].href' "$policy")
+anchor=$(jq -er '.links[0].anchorId' "$policy")
+if ! grep -Fq -- "]($href)" README.md; then
+  printf 'README is missing the pinned Chat link: %s\n' "$href" >&2
+  exit 1
+fi
+
+"$checker" check-published "$policy" --offline "$responses"
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+expect_failure() {
+  local case_policy=$1 case_responses=$2 status=0 expected
+  shift 2
+  "$checker" check-published "$case_policy" --offline "$case_responses" \
+    >"$work/out" 2>"$work/err" || status=$?
+  if [[ $status != 1 || -s "$work/out" ]]; then
+    cat "$work/out" "$work/err" >&2
+    exit 1
+  fi
+  for expected in "$@"; do
+    grep -Fq -- "$expected" "$work/err" || { cat "$work/err" >&2; exit 1; }
+  done
+}
+
+# Change the final revision via an allowed redirect, preserving the 200
+# response and the rendered anchor so revision checking decides the result.
+guide=${href%%#*}
+revision_path=${guide#*/blob/}
+stale="${guide%%/blob/*}/blob/0000000000000000000000000000000000000000/${revision_path#*/}"
+jq --arg stale "$stale" '.allowed += [$stale]' "$policy" > "$work/stale-policy.json"
+jq --arg guide "$guide" --arg stale "$stale" '
+  .[$stale] = .[$guide] | .[$guide] = {status:302,location:$stale}
+' "$responses" > "$work/stale-responses.json"
+expect_failure "$work/stale-policy.json" "$work/stale-responses.json" 'Unexpected final URL or revision' "$stale"
+printf '%s\n' 'PASS stale revision returning HTTP 200 refused'
+
+jq --arg guide "$guide" --arg anchor "$anchor" '
+  .[$guide].body |= sub($anchor; "different-section")
+' "$responses" > "$work/missing-anchor.json"
+expect_failure "$policy" "$work/missing-anchor.json" "Missing rendered anchor \"$anchor\""
+printf '%s\n' 'PASS missing rendered Chat anchor refused'
